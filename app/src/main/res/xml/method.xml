@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  How Android sees this app:
+   - The "voice" subtype is what HeliBoard's mic key looks for (InputMethodManager
+     shortcut input methods). It's auxiliary, so it never shows up when cycling keyboards,
+     and overridesImplicitlyEnabledSubtype keeps it enabled whatever the system language.
+   - The plain subtype exists because Android expects every keyboard to have at least one
+     non-auxiliary subtype before it can be switched on in the keyboard list.
+-->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.voicetyping.settings.SettingsActivity"
+    android:supportsSwitchingToNextInputMethod="false">
+    <subtype
+        android:label="@string/subtype_label"
+        android:imeSubtypeMode="voice"
+        android:isAuxiliary="true"
+        android:overridesImplicitlyEnabledSubtype="true"
+        android:subtypeId="0x5674a001" />
+    <subtype
+        android:label="@string/subtype_label"
+        android:imeSubtypeMode="keyboard"
+        android:subtypeId="0x5674a002" />
+</input-method>

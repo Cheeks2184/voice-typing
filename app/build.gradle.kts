@@ -1,0 +1,62 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+}
+
+// Release signing key lives in /keystore (gitignored). Without it, release builds come out
+// unsigned instead of failing, so a fresh checkout still builds. See README "Sharing".
+val releaseKeyProps = rootProject.file("keystore/keystore.properties").takeIf { it.exists() }?.let { f ->
+    Properties().apply { f.inputStream().use { load(it) } }
+}
+
+android {
+    namespace = "com.voicetyping"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.voicetyping"
+        // Android 12+: needed for the system's dynamic (wallpaper-based) accent colours,
+        // which is how the panel matches HeliBoard's own accent.
+        minSdk = 31
+        targetSdk = 36
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        if (releaseKeyProps != null) {
+            create("release") {
+                storeFile = rootProject.file("keystore/" + releaseKeyProps.getProperty("storeFile"))
+                storePassword = releaseKeyProps.getProperty("storePassword")
+                keyAlias = releaseKeyProps.getProperty("keyAlias")
+                keyPassword = releaseKeyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (releaseKeyProps != null) signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+// No runtime dependencies on purpose: the app uses only the Android platform, which keeps
+// it small and easy to audit. Tests need a real org.json because the Android one is a stub.
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
+}

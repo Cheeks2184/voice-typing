@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Deliberately minimal:
+   - Only window-change events (keyboard opened/closed/moved). No text, click or
+     content-change events are subscribed to.
+   - flagInputMethodEditor (Android 13+): the focused-field channel used to type text,
+     the same way a keyboard does.
+   - flagRetrieveInteractiveWindows + canRetrieveWindowContent: required by Android to
+     list windows (to find the keyboard's position). The app never reads node text.
+   - isAccessibilityTool="false": honest labelling; Android shows its full warning.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagInputMethodEditor|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/a11y_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.voicetyping.settings.SettingsActivity" />

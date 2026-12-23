@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light theme. The panel mirrors HeliBoard's light colours; the accent comes from the
+     system's wallpaper-based palette so it tracks HeliBoard's dynamic accent. -->
+<resources>
+    <color name="panel_bg">#FFEEEEEE</color>
+    <color name="panel_surface">#FFFFFFFF</color>
+    <color name="panel_surface_pressed">#FFDDDDDD</color>
+    <color name="panel_text">#FF1B1B1B</color>
+    <color name="panel_text_secondary">#FF6B6B6B</color>
+    <!-- Buttons drawn on top of a panel_surface (the floating bar and card). -->
+    <color name="panel_surface_raised">#FFE4E4E4</color>
+    <color name="accent">@android:color/system_accent1_600</color>
+    <color name="on_accent">#FFFFFFFF</color>
+    <color name="recording">#FFDC2626</color>
+
+    <color name="settings_bg">#FFF4F4F6</color>
+    <color name="settings_card">#FFFFFFFF</color>
+    <color name="settings_divider">#FFE6E6EA</color>
+    <color name="settings_text">#FF1B1B1E</color>
+    <color name="settings_text_secondary">#FF6B6B72</color>
+    <color name="positive">#FF15803D</color>
+    <color name="warning">#FFB45309</color>
+</resources>

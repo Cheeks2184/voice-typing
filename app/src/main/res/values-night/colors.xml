@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark theme. Panel colours sampled from HeliBoard's dark keyboard on the S23:
+     background #0D0D0D, suggestion strip #242424, pressed #333333, hint text #878787. -->
+<resources>
+    <color name="panel_bg">#FF0D0D0D</color>
+    <color name="panel_surface">#FF242424</color>
+    <color name="panel_surface_pressed">#FF333333</color>
+    <color name="panel_text">#FFFFFFFF</color>
+    <color name="panel_text_secondary">#FF878787</color>
+    <!-- Buttons drawn on top of a panel_surface (the floating bar and card). -->
+    <color name="panel_surface_raised">#FF333336</color>
+    <color name="accent">@android:color/system_accent1_200</color>
+    <color name="on_accent">@android:color/system_accent1_900</color>
+    <color name="recording">#FFEF4444</color>
+
+    <color name="settings_bg">#FF0D0D0D</color>
+    <color name="settings_card">#FF1B1B1E</color>
+    <color name="settings_divider">#FF26262A</color>
+    <color name="settings_text">#FFE8E8EA</color>
+    <color name="settings_text_secondary">#FF8D8D94</color>
+    <color name="positive">#FF4ADE80</color>
+    <color name="warning">#FFFBBF24</color>
+</resources>

@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Voice typing</string>
+    <string name="subtype_label">Voice typing</string>
+
+    <!-- Panel: listening / working -->
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="status_listening">Listening</string>
+    <string name="status_near_limit">Listening · 30 seconds left</string>
+    <string name="status_recorded">%1$s recorded</string>
+    <string name="working_title">Writing it down…</string>
+    <string name="working_body">You\'ll be back on your keyboard in a moment</string>
+
+    <!-- Panel: choices -->
+    <string name="insert">Insert</string>
+    <string name="discard">Discard</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="record_again">Record again</string>
+    <string name="try_again">Try again</string>
+    <string name="open_settings">Open settings</string>
+    <string name="close">Close</string>
+    <string name="allow">Allow</string>
+
+    <string name="status_unsent">Not inserted yet</string>
+    <string name="unsent_title">Your text is ready</string>
+    <string name="inserted_title">Inserted</string>
+    <string name="inserted_body">Tap Record again to add more.</string>
+    <string name="held_title">You left before finishing</string>
+    <string name="held_body">Your recording was kept. Insert it here?</string>
+    <string name="nothing_title">Didn\'t catch anything</string>
+    <string name="nothing_body">Nothing was heard in that recording.</string>
+
+    <string name="setup_key_title">Almost ready</string>
+    <string name="setup_key_body">Add your OpenRouter key in settings to start dictating.</string>
+    <string name="setup_mic_title">Microphone access needed</string>
+    <string name="setup_mic_body">Allow it once and you\'re set.</string>
+
+    <!-- Panel: problems (plain language; the recording is always kept) -->
+    <string name="err_offline_title">Couldn\'t connect</string>
+    <string name="err_offline_body">Check your internet connection and try again.</string>
+    <string name="err_timeout_title">That took too long</string>
+    <string name="err_timeout_body">The speech service didn\'t answer in time. Try again.</string>
+    <string name="err_key_title">Your OpenRouter key isn\'t working</string>
+    <string name="err_key_body">Check or replace it in settings. Your recording is kept.</string>
+    <string name="err_credit_title">Out of OpenRouter credit</string>
+    <string name="err_credit_body">Add credit or raise this key\'s spending limit, then try again.</string>
+    <string name="err_model_title">That speech model isn\'t available</string>
+    <string name="err_model_body">Choose another in settings. Your recording is kept.</string>
+    <string name="err_audio_title">The recording couldn\'t be used</string>
+    <string name="err_audio_body">Try again, or discard it and record once more.</string>
+    <string name="err_rate_title">Too many requests</string>
+    <string name="err_rate_body">Wait a few seconds, then try again.</string>
+    <string name="err_service_title">The speech service is having trouble</string>
+    <string name="err_service_body">Try again in a moment.</string>
+    <string name="err_unknown_title">Something went wrong</string>
+    <string name="err_unknown_body">Try again in a moment.</string>
+    <string name="err_mic_busy_title">Microphone is busy</string>
+    <string name="err_mic_busy_body">Another app is using it. Close that app and try again.</string>
+
+    <!-- Settings -->
+    <string name="pref_key">OpenRouter key</string>
+    <string name="pref_model">Speech model</string>
+    <string name="pref_language">Language</string>
+    <string name="pref_vocabulary">Words to recognize</string>
+    <string name="pref_vocabulary_hint">Names, jargon</string>
+    <string name="pref_return">Return to keyboard after inserting</string>
+    <string name="pref_space">Add a space after inserted text</string>
+    <string name="pref_vibrate">Vibrate when recording starts</string>
+    <string name="pref_auto_finish">Finish when I stop talking</string>
+    <string name="pref_auto_finish_hint">Otherwise, tap Done when you\'re finished</string>
+    <string name="pref_auto_delay">Pause length</string>
+    <string name="delay_seconds">%1$s seconds</string>
+    <string name="privacy_note">Recordings go straight from your phone to OpenRouter and are deleted as soon as your text is inserted. Your key is stored encrypted on this phone only.</string>
+
+    <string name="key_missing">Not added</string>
+    <string name="key_checking">Checking…</string>
+    <string name="key_ok">Connected ✓</string>
+    <string name="key_rejected">Not accepted</string>
+    <string name="key_unchecked">Saved</string>
+    <string name="key_dialog_title">OpenRouter key</string>
+    <string name="key_dialog_body">Paste a key from openrouter.ai/keys. Tip: make one just for this phone, with a small credit limit.</string>
+
+    <string name="model_type_own">Type a model name…</string>
+    <string name="model_list_failed">Couldn\'t load the list. Check your connection.</string>
+    <string name="loading">Loading…</string>
+
+    <string name="vocab_add">+ Add</string>
+    <string name="vocab_add_title">Words to recognize</string>
+    <string name="vocab_add_body">Add names or terms that often come out wrong. Separate several with commas.</string>
+    <string name="vocab_add_hint">e.g. Kiyori, Supabase</string>
+    <string name="vocab_remove">Remove “%1$s”?</string>
+
+    <string name="setup_header">Finish setting up</string>
+    <string name="setup_mic_row">Allow microphone access</string>
+    <string name="setup_enable_row">Turn on Voice typing in your keyboard list</string>
+    <string name="setup_rivals_row">Turn off %1$s so HeliBoard\'s mic opens Voice typing</string>
+    <string name="setup_key_row">Add your OpenRouter key</string>
+    <string name="mic_open_settings_toast">Turn on Microphone under Permissions.</string>
+
+    <string name="open">Open</string>
+    <string name="add">Add</string>
+    <string name="save">Save</string>
+    <string name="remove">Remove</string>
+    <!-- Floating mic button -->
+    <string name="bubble_desc">Start dictating</string>
+    <string name="bubble_hide_title">Hide the mic button in %1$s?</string>
+    <string name="bubble_hide_body">You can bring it back in Voice typing\'s settings.</string>
+    <string name="hide">Hide</string>
+    <string name="this_app">this app</string>
+    <string name="copy_text">Copy text</string>
+    <string name="refused_title">This app didn\'t accept the text</string>
+    <string name="refused_body">Copy it, then paste it where you want it.</string>
+    <string name="a11y_description">Shows a mic button next to the keyboard while you type, and types what you say into the box you\'re in.\n\nVoice typing uses this access only to know which text box is selected, where the keyboard is, and to type your words. It doesn\'t read what\'s on your screen, and nothing about other apps is saved or sent.</string>
+    <!-- Ways to dictate + guided setup -->
+    <string name="section_modes">Ways to dictate</string>
+    <string name="pref_bubble">Mic button next to text fields</string>
+    <string name="pref_bubble_hint">Works with any keyboard</string>
+    <string name="pref_keyboard_mode">HeliBoard mic key</string>
+    <string name="pref_keyboard_mode_hint">Opens when you tap HeliBoard\'s mic</string>
+    <string name="pref_hidden_apps">Mic button hidden in</string>
+    <string name="hidden_apps_title">Show the mic button again in…</string>
+    <string name="setup_a11y_row">Allow accessibility access for the mic button</string>
+    <string name="continue_label">Continue</string>
+    <string name="add_key">Add key</string>
+    <string name="get_key">Get a key</string>
+    <string name="not_now">Not now</string>
+    <string name="turn_on">Turn on</string>
+    <string name="fix">Fix</string>
+    <string name="guide_mic_title">Voice typing needs your microphone</string>
+    <string name="guide_mic_body">So it can hear what you say. It only listens while the recording bar or panel is on screen, and recordings are deleted once your text is in.</string>
+    <string name="guide_key_title">Add your OpenRouter key</string>
+    <string name="guide_key_body">A speech model on OpenRouter writes out your recordings, using your own account.</string>
+    <string name="guide_key_step1">Create a key at openrouter.ai/keys. A small credit limit is a good idea.</string>
+    <string name="guide_key_step2">Copy it and paste it on the next screen</string>
+    <string name="guide_keyboard_title">Turn on Voice typing for HeliBoard\'s mic</string>
+    <string name="guide_keyboard_body">HeliBoard\'s mic key opens Voice typing once it\'s switched on in your keyboard list.</string>
+    <string name="guide_keyboard_step1">Switch on Voice typing</string>
+    <string name="guide_keyboard_step2">Tap OK on Android\'s notice</string>
+    <string name="guide_back_step">Come back here. Setup continues automatically.</string>
+    <string name="guide_rivals_title">Turn off other voice typing apps</string>
+    <string name="guide_rivals_body">HeliBoard\'s mic opens the first voice app it finds, and right now that\'s %1$s.</string>
+    <string name="guide_rivals_step1">Switch off %1$s</string>
+    <string name="guide_a11y_title">Voice typing needs accessibility access</string>
+    <string name="guide_a11y_body">This lets the mic button appear next to the box you\'re typing in, and type your words there. It\'s used for nothing else, and nothing on your screen is saved or sent.\n\nAndroid will warn that this access is powerful. It says that about every app that uses it.</string>
+    <string name="guide_a11y_step1">Find Voice typing under Installed apps or Downloaded apps, and tap it</string>
+    <string name="guide_a11y_step2">Turn it on and tap Allow</string>
+    <string name="guide_a11y_restricted">Says “Restricted setting” or the switch is greyed out? Tap here to unlock it.</string>
+    <string name="guide_unlock_title">Unlock accessibility for Voice typing</string>
+    <string name="guide_unlock_body">Did Android say “Restricted setting”? It blocks this for apps that weren\'t installed from an app store, until you unlock it. It only takes a few seconds.</string>
+    <string name="guide_unlock_step1">On the next screen, tap ⋮ in the top corner</string>
+    <string name="guide_unlock_step2">Tap Allow restricted settings and confirm it\'s you</string>
+    <string name="guide_unlock_missing">Not in the ⋮ menu? Android only shows it after the switch has been blocked once. Tap here to try the switch first.</string>
+    <string name="open_app_info">Open app info</string>
+</resources>

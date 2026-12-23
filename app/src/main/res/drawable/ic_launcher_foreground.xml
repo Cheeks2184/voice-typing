@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Microphone with sound waves, drawn inside the 72dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#00000000" android:strokeColor="#FF0D0D0D" android:strokeWidth="5"
+        android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M54,32a8,8 0,0 1,8 8v14a8,8 0,0 1,-16 0V40a8,8 0,0 1,8 -8z M40,52a14,14 0,0 0,28 0 M54,66v8 M30,48v8 M78,48v8" />
+</vector>

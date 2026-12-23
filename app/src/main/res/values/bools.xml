@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The floating mic button types through Android 13's accessibility input channel
+         (flagInputMethodEditor / AccessibilityService.InputMethod). On Android 12 the
+         service component is disabled so it never shows up in accessibility settings. -->
+    <bool name="bubble_supported">false</bool>
+</resources>
