@@ -144,10 +144,16 @@ class SettingsActivity : Activity() {
         val pending = guide.pending()
         // Back from Accessibility settings and the switch still isn't on: the usual reason
         // for a file-installed app is Android's "Restricted setting" block, so offer the
-        // unlock steps right away instead of leaving the person stuck.
-        if (was == SetupGuide.Step.ACCESSIBILITY && was in pending) {
+        // unlock steps right away instead of leaving the person stuck. (For Read aloud only
+        // when its service is still off; a shortcut left on the mic button isn't a block.)
+        val blocked = when (was) {
+            SetupGuide.Step.ACCESSIBILITY -> was in pending
+            SetupGuide.Step.READ_SHORTCUT -> was in pending && !guide.readAloudOn()
+            else -> false
+        }
+        if (blocked) {
             awaiting = null
-            if (guide.mayBeRestricted()) openGuide(SetupGuide.Step.UNLOCK)
+            if (guide.mayBeRestricted()) openGuide(SetupGuide.Step.UNLOCK, unlockFor = was)
             return
         }
         if (was in pending) return
@@ -156,7 +162,7 @@ class SettingsActivity : Activity() {
         pending.firstOrNull()?.let { openGuide(it) }
     }
 
-    private fun openGuide(step: SetupGuide.Step) {
+    private fun openGuide(step: SetupGuide.Step, unlockFor: SetupGuide.Step = SetupGuide.Step.ACCESSIBILITY) {
         guide.show(
             step,
             onAction = { s ->
@@ -164,7 +170,7 @@ class SettingsActivity : Activity() {
                 if (s == SetupGuide.Step.MIC) requestMic()
             },
             onKey = { awaiting = SetupGuide.Step.KEY; editKey() },
-            onAddTile = { requestTile() },
+            unlockFor = unlockFor,
         )
     }
 
@@ -573,7 +579,7 @@ class SettingsActivity : Activity() {
                 if (!on) samplePlayer?.stop()
                 refreshSetup()
                 refreshReadAloud()
-                if (on && !guide.accessibilityOn()) openGuide(SetupGuide.Step.ACCESSIBILITY)
+                if (on) readAloudSetupStep()?.let { openGuide(it) }
             }
             // Shown first so an unfinished setup is the first thing seen after turning it on.
             readSetupRow = rowContainer(clickable = true).apply {
@@ -643,10 +649,9 @@ class SettingsActivity : Activity() {
         tileRow.visibility = if (on && !prefs.tileAdded) View.VISIBLE else View.GONE
     }
 
-    /** The setup step Read aloud still needs (accessibility, then a way to start it), or null. */
-    private fun readAloudSetupStep(): SetupGuide.Step? = guide.pending().firstOrNull {
-        it == SetupGuide.Step.ACCESSIBILITY || it == SetupGuide.Step.READ_SHORTCUT
-    }
+    /** The setup step Read aloud still needs (its shortcut, which also switches it on), or null. */
+    private fun readAloudSetupStep(): SetupGuide.Step? =
+        SetupGuide.Step.READ_SHORTCUT.takeIf { it in guide.pending() }
 
     /** Loads the voice catalog (once per screen), then runs [then] with it, or null if it failed. */
     private fun withVoiceModels(valueView: TextView, then: (List<OpenRouterClient.VoiceModel>?) -> Unit) {

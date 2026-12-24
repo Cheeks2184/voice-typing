@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Read aloud's accessibility service (readaloud/ReadAloudService), separate from the mic
+  button's (accessibility_service.xml).
+   - flagRequestAccessibilityButton: the reason this is its own service. It must be
+     declared here: on Android 11+ Android ignores it when set at runtime, and treats the
+     shortcut as an on/off switch for the whole service instead. Declaring it also means
+     Android's settings page for this service has only a shortcut switch, and turning the
+     shortcut on is what turns the service on.
+   - Only window-change events, to keep the player bar above the keyboard. No text, click
+     or content-change events are subscribed to.
+   - flagRetrieveInteractiveWindows + canRetrieveWindowContent: to find the message under
+     the person's finger, only after they start Read aloud, only the one they tap.
+   - isAccessibilityTool="false": honest labelling; Android shows its full warning.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackSpoken"
+    android:accessibilityFlags="flagRequestAccessibilityButton|flagRetrieveInteractiveWindows"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/read_a11y_description"
+    android:isAccessibilityTool="false"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.voicetyping.settings.SettingsActivity" />

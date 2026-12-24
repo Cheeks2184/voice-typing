@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.voicetyping.R
 import com.voicetyping.net.OpenRouterClient.Problem
+import com.voicetyping.settings.Prefs
 import com.voicetyping.settings.SecretStore
 import com.voicetyping.settings.SettingsActivity
 
@@ -22,8 +23,8 @@ import com.voicetyping.settings.SettingsActivity
  * is found ([MessageFinder]) and outlined → it's read in their chosen voice
  * ([ReadAloudPlayer]) with a small player bar ([ReadAloudOverlay]).
  *
- * Owned by the accessibility service, which supplies screen access and where the bar
- * should sit. Reading screen content happens only here, only for the one message the
+ * Owned by [ReadAloudService], which supplies screen access and where the bar should
+ * sit. Reading screen content happens only here, only for the one message the
  * person tapped, and only after they asked for it; the text goes to the voice service and
  * nowhere else.
  */
@@ -39,6 +40,7 @@ class ReadAloudController(
     private val overlay = ReadAloudOverlay(service, this)
     private val player = ReadAloudPlayer(service, this)
     private val secrets = SecretStore(service)
+    private val prefs = Prefs(service)
 
     private var picking = false
     /** The last message read, for "Try again" after a problem. */
@@ -65,6 +67,10 @@ class ReadAloudController(
         player.stop()
         overlay.hidePanel()
         overlay.hideHighlight()
+        if (!prefs.readAloudEnabled) {
+            showTurnedOff()
+            return
+        }
         if (!secrets.hasApiKey()) {
             showNoKey()
             return
@@ -242,6 +248,24 @@ class ReadAloudController(
             anchorTop(), screenWidth, service.getString(title), service.getString(body),
             ReadAloudOverlay.CardAction(service.getString(R.string.close)) { overlay.hidePanel() },
             primary,
+        )
+    }
+
+    /**
+     * The shortcut is set up but Read aloud is switched off in the app (or was never
+     * switched on there): offer to switch it on right here and carry on.
+     */
+    private fun showTurnedOff() {
+        overlay.showCard(
+            anchorTop(), screenWidth,
+            service.getString(R.string.read_off_title),
+            service.getString(R.string.read_off_body),
+            ReadAloudOverlay.CardAction(service.getString(R.string.close)) { overlay.hidePanel() },
+            ReadAloudOverlay.CardAction(service.getString(R.string.turn_on)) {
+                overlay.hidePanel()
+                prefs.readAloudEnabled = true
+                onTrigger()
+            },
         )
     }
 

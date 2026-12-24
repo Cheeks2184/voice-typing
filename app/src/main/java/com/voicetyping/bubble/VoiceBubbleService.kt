@@ -1,10 +1,7 @@
 package com.voicetyping.bubble
 
-import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.InputMethod
-import android.content.SharedPreferences
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,18 +21,19 @@ import com.voicetyping.dictation.DictationController
 import com.voicetyping.dictation.DictationController.State
 import com.voicetyping.dictation.Prompts
 import com.voicetyping.dictation.Prompts.Choice
-import com.voicetyping.readaloud.ReadAloudController
+import com.voicetyping.readaloud.ReadAloudService
 import com.voicetyping.settings.Prefs
 import com.voicetyping.settings.SettingsActivity
 import com.voicetyping.util.TextSpacing
 
 /**
- * Voice typing's accessibility service. It hosts two independent features, each with its
- * own switch in settings:
- *  - the floating mic button: dictation next to any keyboard (Samsung's included), and
- *  - Read aloud ([ReadAloudController]): tap a message, hear it in a natural voice.
- * (The class keeps its original name: renaming it would switch the service off for
- * everyone who already allowed it.)
+ * The floating mic button's accessibility service ("Voice typing mic button" in Android's
+ * accessibility list): dictation next to any keyboard, Samsung's included.
+ *
+ * Read aloud has its own service ([ReadAloudService]), because it needs Android's
+ * accessibility shortcut and this one mustn't have it: a shortcut assigned here would
+ * just switch the mic button off and on. The two only talk so the button can step aside
+ * while Read aloud is on screen ([onReadAloudChanged]).
  *
  * What the accessibility access is used for, and nothing else:
  *  1. Knowing which text box is focused, through Android's accessibility input-method
@@ -43,8 +41,7 @@ import com.voicetyping.util.TextSpacing
  *     exactly the way a keyboard commits text, at the cursor.
  *  2. Knowing where the keyboard is on screen (the window list), so the button can sit
  *     just above it and hide when it closes.
- *  3. Read aloud only: reading the one message the person taps, after they press the
- *     accessibility button or the quick settings tile.
+ *  3. Pasting into the focused box when its app stops answering on that channel.
  * Nothing else on screen is read, and nothing about other apps is stored or sent.
  *
  * Visibility rules for the round button: the feature is on, a keyboard is showing, the
@@ -71,25 +68,6 @@ class VoiceBubbleService : AccessibilityService() {
     /** Top edge of the on-screen keyboard in screen pixels, or null when it's closed. */
     private var keyboardTop: Int? = null
 
-    private var readAloud: ReadAloudController? = null
-
-    /** The accessibility button (or gesture) for Read aloud. */
-    private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-        override fun onClicked(controller: AccessibilityButtonController) {
-            readAloud?.onTrigger()
-        }
-
-        override fun onAvailabilityChanged(controller: AccessibilityButtonController, available: Boolean) {
-            prefs.a11yButtonReady = available
-        }
-    }
-    private var buttonRegistered = false
-
-    /** Applies switches flipped in the settings screen while the service is running. */
-    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == Prefs.READ_ALOUD_ENABLED) syncReadAloud()
-    }
-
     // ------------------------------------------------------------------ setup
 
     override fun onServiceConnected() {
@@ -99,53 +77,12 @@ class VoiceBubbleService : AccessibilityService() {
         controller = DictationController(this, "bubble", ui)
         controller.restoreLeftover()
         instance = this
-        prefs.listen(prefsListener)
-        syncReadAloud()
         refreshKeyboard()
         update()
     }
 
-    /**
-     * Read aloud on: ask Android for the accessibility button and listen to it. Off: give
-     * the button back and stop anything being read.
-     */
-    private fun syncReadAloud() {
-        val on = prefs.readAloudEnabled
-        serviceInfo?.let { info ->
-            val has = info.flags and AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON != 0
-            if (on != has) {
-                info.flags = if (on) {
-                    info.flags or AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON
-                } else {
-                    info.flags and AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON.inv()
-                }
-                serviceInfo = info
-            }
-        }
-        if (on) {
-            if (readAloud == null) readAloud = ReadAloudController(this, anchorTop = { anchorTop }, onBusyChanged = { update() })
-            if (!buttonRegistered) {
-                accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
-                buttonRegistered = true
-            }
-            prefs.a11yButtonReady = accessibilityButtonController.isAccessibilityButtonAvailable
-        } else {
-            if (buttonRegistered) {
-                accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
-                buttonRegistered = false
-            }
-            readAloud?.release()
-            readAloud = null
-        }
-    }
-
-    /** Called by the quick settings tile. Returns false if Read aloud is switched off. */
-    fun startReadAloudFromTile(): Boolean {
-        val r = readAloud ?: return false
-        performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-        r.onTrigger(delayMs = SHADE_CLOSE_MS)
-        return true
-    }
+    /** Read aloud (its own service) showed or hid something: step aside or come back. */
+    fun onReadAloudChanged() = update()
 
     override fun onCreateInputMethod(): InputMethod = FieldWatcher()
 
@@ -203,11 +140,8 @@ class VoiceBubbleService : AccessibilityService() {
 
     private fun shutDown() {
         if (instance === this) instance = null
-        if (::prefs.isInitialized) prefs.unlisten(prefsListener)
         if (::overlay.isInitialized) overlay.hide()
         if (::controller.isInitialized) controller.release()
-        readAloud?.release()
-        readAloud = null
     }
 
     // ------------------------------------------------------------------ decisions
@@ -251,8 +185,6 @@ class VoiceBubbleService : AccessibilityService() {
     /** Re-evaluates what (if anything) should be on screen. Cheap; called on every change. */
     private fun update() {
         if (!::overlay.isInitialized) return
-        // Read aloud's bar follows the same keyboard edge and screen width as the mic button.
-        readAloud?.reposition()
         val pkg = field?.packageName
         val inOurApp = pkg == packageName
         val eligibleField = prefs.bubbleEnabled && field != null && fieldAllowsDictation && !inOurApp &&
@@ -267,7 +199,7 @@ class VoiceBubbleService : AccessibilityService() {
             State.Idle -> when {
                 !eligibleField || keyboardTop == null -> { hidePromptFor = null; overlay.hide() }
                 // Read aloud's picker, bar or card is up: step aside instead of overlapping it.
-                readAloud?.isBusy == true -> overlay.hide()
+                ReadAloudService.instance?.isBusy == true -> overlay.hide()
                 hidePromptFor == pkg -> showHidePrompt(pkg!!)
                 else -> overlay.showButton(anchorTop, prefs.bubbleSide, liftPx(), screenWidth)
             }
@@ -487,12 +419,10 @@ class VoiceBubbleService : AccessibilityService() {
 
     companion object {
         private const val TAG = "VoiceTypingBubble"
-        /** Time for the notification shade to slide away before the picker appears. */
-        private const val SHADE_CLOSE_MS = 350L
         /** Extra characters read before the cursor when checking that text went in. */
         private const val LANDED_CONTEXT = 32
 
-        /** The running service, for the quick settings tile; null when access is off. */
+        /** The running service, for Read aloud to ask it to step aside; null when access is off. */
         @Volatile
         var instance: VoiceBubbleService? = null
             private set

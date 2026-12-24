@@ -160,14 +160,6 @@ class Prefs(context: Context) {
 
     // ---- what Android has told the service (read by settings for the checklist) --------
 
-    /**
-     * The service's last report of whether its accessibility button is available. Only a
-     * fallback: SetupGuide.shortcutAssigned reads the actual assignment when Android allows.
-     */
-    var a11yButtonReady: Boolean
-        get() = prefs.getBoolean(A11Y_BUTTON_READY, false)
-        set(value) = prefs.edit().putBoolean(A11Y_BUTTON_READY, value).apply()
-
     /** The Read aloud quick settings tile is in the person's panel (reported by the tile). */
     var tileAdded: Boolean
         get() = prefs.getBoolean(TILE_ADDED, false)
@@ -222,7 +214,6 @@ class Prefs(context: Context) {
         private const val VOICE_MAX_CHARS = "voice_max_chars"
         private const val VOICE_SPEED_MIN = "voice_speed_min"
         private const val VOICE_SPEED_MAX = "voice_speed_max"
-        private const val A11Y_BUTTON_READY = "a11y_button_ready"
         private const val TILE_ADDED = "tile_added"
         private const val LAST_UPDATE_CHECK = "last_update_check"
         private const val SKIPPED_UPDATE = "skipped_update"

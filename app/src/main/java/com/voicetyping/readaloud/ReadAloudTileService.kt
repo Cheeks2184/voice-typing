@@ -7,17 +7,16 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.annotation.TargetApi
-import com.voicetyping.bubble.VoiceBubbleService
 import com.voicetyping.settings.Prefs
 import com.voicetyping.settings.SettingsActivity
 
 /**
- * "Read aloud" in the quick settings panel: another way to start Read aloud for people
- * who'd rather not have the accessibility button on screen. Tapping it closes the panel,
- * then asks for a message to read.
+ * "Read aloud" in the quick settings panel: a second way to start Read aloud, besides
+ * the accessibility shortcut. Tapping it closes the panel, then asks for a message to read.
  *
- * If Read aloud can't run yet (switched off, or accessibility access not allowed) the tile
- * opens Voice typing's settings instead, where the setup checklist says what's missing.
+ * It needs [ReadAloudService] running, which Android only allows while Read aloud's
+ * accessibility shortcut is on (see that class). If it isn't, the tile opens Voice
+ * typing's settings instead, where the setup checklist says what's missing.
  */
 @TargetApi(Build.VERSION_CODES.TIRAMISU) // enabled only on 13+, like the service it starts
 class ReadAloudTileService : TileService() {
@@ -41,7 +40,7 @@ class ReadAloudTileService : TileService() {
     }
 
     override fun onClick() {
-        if (VoiceBubbleService.instance?.startReadAloudFromTile() == true) return
+        ReadAloudService.instance?.let { it.startFromTile(); return }
         val intent = Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startActivityAndCollapse(

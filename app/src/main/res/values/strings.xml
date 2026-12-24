@@ -113,7 +113,10 @@
     <string name="refused_body">Copy it, then paste it where you want it.</string>
     <string name="unconfirmed_title">Check that your text went in</string>
     <string name="unconfirmed_body">This app didn\'t confirm it arrived. If it\'s not there, copy it and paste it.</string>
-    <string name="a11y_description">Shows a mic button next to the keyboard while you type, and types what you say into the box you\'re in. With Read aloud on, it can also read a message out loud when you ask.\n\nVoice typing uses this access only to know which text box is selected, where the keyboard is, to type your words, and to read the one message you tap after pressing Read aloud. Nothing else on your screen is read, and nothing about other apps is saved.</string>
+    <string name="a11y_description">Shows a mic button next to the keyboard while you type, and types what you say into the box you\'re in.\n\nVoice typing uses this access only to know which text box is selected, where the keyboard is, and to type your words. Nothing on your screen is read, and nothing about other apps is saved.\n\nRead aloud has its own entry: Voice typing Read aloud.</string>
+    <string name="a11y_bubble_label">Voice typing mic button</string>
+    <string name="a11y_read_label">Voice typing Read aloud</string>
+    <string name="read_a11y_description">Reads a message out loud in the voice you chose in Voice typing. Press the shortcut, then tap the message you want to hear.\n\nThis access is used only to find the one message you tap, after you start Read aloud. That message is sent to the voice service to be spoken, and nothing else on your screen is read or saved.</string>
     <!-- Ways to dictate + guided setup -->
     <string name="section_modes">Ways to dictate</string>
     <string name="pref_bubble">Mic button next to text fields</string>
@@ -145,9 +148,7 @@
     <string name="guide_rivals_step1">Switch off %1$s</string>
     <string name="guide_a11y_title">Voice typing needs accessibility access</string>
     <string name="guide_a11y_body">This lets the mic button appear next to the box you\'re typing in, and type your words there. It\'s used for nothing else, and nothing on your screen is saved or sent.\n\nAndroid will warn that this access is powerful. It says that about every app that uses it.</string>
-    <string name="guide_a11y_body_read">This lets Voice typing read out the message you tap, after you start Read aloud. It\'s used for nothing else, and nothing on your screen is saved.\n\nAndroid will warn that this access is powerful. It says that about every app that uses it.</string>
-    <string name="guide_a11y_step_shortcut">For Read aloud, also turn on Voice typing shortcut and pick the accessibility button</string>
-    <string name="guide_a11y_step1">Find Voice typing under Installed apps or Downloaded apps, and tap it</string>
+    <string name="guide_a11y_step1">Find Voice typing mic button under Installed apps or Downloaded apps, and tap it</string>
     <string name="guide_a11y_step2">Turn it on and tap Allow</string>
     <string name="guide_a11y_restricted">Says “Restricted setting” or the switch is greyed out? Tap here to unlock it.</string>
     <string name="guide_unlock_title">Unlock accessibility for Voice typing</string>
@@ -199,13 +200,17 @@
     <string name="read_err_text_body">Try a different voice or voice model in settings.</string>
     <string name="read_err_timeout_title">The voice took too long</string>
     <string name="read_err_service_title">The voice service is having trouble</string>
-    <string name="setup_read_row">Choose how to start Read aloud</string>
-    <string name="setup_a11y_read_row">Allow accessibility access for Read aloud</string>
-    <string name="guide_read_title">Choose how to start Read aloud</string>
-    <string name="guide_read_body">Read aloud starts from Android\'s accessibility button, or from a tile in the panel you swipe down. Use either one, or both.</string>
-    <string name="guide_read_step1">Find Voice typing under Installed apps or Downloaded apps, and tap it</string>
-    <string name="guide_read_step2">Turn on Voice typing shortcut, pick the accessibility button, and confirm</string>
-    <string name="guide_read_tile">Prefer a quick settings tile instead? Tap here to add one.</string>
+    <string name="setup_read_row">Turn on the Read aloud shortcut</string>
+    <string name="setup_read_move_row">Move your accessibility shortcut to Read aloud</string>
+    <string name="guide_read_title">Turn on the Read aloud shortcut</string>
+    <string name="guide_read_body">Read aloud starts from Android\'s accessibility shortcut, like the accessibility button. Turning the shortcut on also lets Read aloud find the message you tap, and nothing else.\n\nAndroid will warn that this access is powerful. It says that about every app that uses it.</string>
+    <string name="guide_read_step1">Find Voice typing Read aloud under Installed apps or Downloaded apps, and tap it</string>
+    <string name="guide_read_step2">Turn on its shortcut, pick the accessibility button (or another shortcut you like), and tap Allow</string>
+    <string name="guide_read_move_title">Move your shortcut to Read aloud</string>
+    <string name="guide_read_move_body">Your accessibility shortcut is set to Voice typing mic button, so pressing it switches the mic button off and on. Read aloud now has its own entry for it.</string>
+    <string name="guide_read_step_off">Tap Voice typing mic button, turn off its shortcut (keep the mic button itself on), and go back</string>
+    <string name="read_off_title">Read aloud is off</string>
+    <string name="read_off_body">Turn it on to hear messages in the voice you chose.</string>
 
     <!-- Updates -->
     <string name="section_about">About</string>

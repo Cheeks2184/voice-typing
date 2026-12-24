@@ -99,14 +99,26 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
 - **Privacy.** Screen content is read only after you start Read aloud, only for the
   message you tap, and it's sent only to OpenRouter's voice service. Logs record lengths,
   never text: `adb logcat -s VoiceTypingReadAloud`.
-- **Setup.** Turning it on needs accessibility access (shared with the mic button) and a
-  way to start it. The checklist asks for the accessibility shortcut (Accessibility →
-  Voice typing → shortcut) or offers Android 13's one-tap "add tile" prompt. Whether a
-  shortcut is assigned is read from Android's own settings (`accessibility_button_targets`
-  and the gesture, volume-key and quick-settings shortcut lists, in
-  `SetupGuide.shortcutAssigned`). The service's `AccessibilityButtonController` report is
-  used only if those can't be read. The tile reports when it's added. Until Read aloud
-  can start, its settings card shows **Finish setting up Read aloud**.
+- **Its own accessibility service.** Read aloud runs in `readaloud/ReadAloudService`,
+  listed as **Voice typing Read aloud** in Accessibility settings. The mic button is
+  **Voice typing mic button**. They're separate because Android only passes a shortcut
+  press to a service that declares `flagRequestAccessibilityButton` in its XML
+  (`res/xml/read_aloud_service.xml`). On Android 11+ the flag is ignored when set at
+  runtime (`AccessibilityServiceInfo.updateDynamicallyConfigurableProperties`), and a
+  service without it has its whole access switched off and on by the shortcut instead.
+  1.2.0 did exactly that: the accessibility button hid and showed the mic button. Declaring
+  the flag also makes Android's settings page for the service a single shortcut switch, and
+  turning the shortcut on is what turns the service on. That suits Read aloud, but it would
+  force a shortcut on anyone using only the mic button, hence two services.
+- **Setup.** The checklist asks you to turn on Read aloud's shortcut (Accessibility →
+  Voice typing Read aloud → shortcut → accessibility button or another shortcut). That
+  one switch grants access and assigns the shortcut. If a shortcut is still set to the
+  mic button (read from Android's own `accessibility_button_targets` and the gesture,
+  volume-key and quick-settings shortcut lists, in `SetupGuide.shortcutAssigned`), the same
+  pop-up asks you to turn that one off first. Until Read aloud can start, its settings card
+  shows **Finish setting up Read aloud**. Pressing the shortcut while Read aloud is switched
+  off in the app offers **Turn on** right there. The quick settings tile works while the
+  service is on.
 
 ## Updates from GitHub
 
@@ -147,6 +159,8 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
    - *Mic button:* accessibility access. If Android blocks it with "Restricted setting"
      (apps installed from a file), an Unlock pop-up follows automatically and links to
      App info → ⋮ → Allow restricted settings.
+   - *Read aloud:* its shortcut (Accessibility → Voice typing Read aloud). Same Unlock
+     help if Android blocks it.
 3. For the mic key, make sure HeliBoard's voice input key is turned on in its settings.
 
 ## Settings
@@ -168,7 +182,7 @@ app/src/main/java/com/voicetyping/
   dictation/DictationController  Shared state machine: record → send → insert / hold / retry
   dictation/Prompts.kt       Shared wording + choices for every message state
   dictation/Clipboard.kt     Sensitive-marked clipboard for the paste fallback and "Copy text"
-  bubble/VoiceBubbleService  Accessibility service: focused-field tracking, keyboard position, typing
+  bubble/VoiceBubbleService  Mic button's accessibility service: focused-field tracking, keyboard position, typing
   bubble/BubbleOverlay.kt    The floating button / bar / card (TYPE_ACCESSIBILITY_OVERLAY)
   settings/SetupGuide.kt     Guided setup pop-ups and their deep links into Settings
   ime/VoiceTypingIme.kt      InputMethodService for HeliBoard's mic key (uses DictationController)
@@ -179,7 +193,8 @@ app/src/main/java/com/voicetyping/
   audio/SpeechActivityMeter  Loudness for the waveform and pause detection for auto-finish
   net/OpenRouterClient.kt    Transcription, text-to-speech, key check, model/voice catalogs, error categories
   net/Multipart.kt           Fixed-length multipart body that streams the file from disk
-  readaloud/ReadAloudController  Picker → find message → play; owned by the accessibility service
+  readaloud/ReadAloudService Read aloud's accessibility service: the shortcut, the tile hook, the bar's position
+  readaloud/ReadAloudController  Picker → find message → play; owned by ReadAloudService
   readaloud/MessageFinder    Which message was tapped, and its text (pure, unit-tested)
   readaloud/SpeechText       Cleans text for speech and splits it into pieces (pure, unit-tested)
   readaloud/ReadAloudPlayer  Voices pieces via OpenRouter and plays them back to back
@@ -208,7 +223,8 @@ about 33.5%). Navigation-bar padding is applied on top from
 **Privacy:** `allowBackup=false` plus `data_extraction_rules.xml` exclude everything from
 cloud backup and device transfer. Four permissions are requested: microphone, internet,
 vibrate, and "install apps" (for in-app updates; Android still asks you before it's
-allowed). The accessibility service is optional and off until you turn it on.
+allowed). Both accessibility services (mic button, Read aloud) are optional and off until
+you turn them on.
 
 ## Limits
 
@@ -257,7 +273,7 @@ which is encrypted on their phone, and pays for their own usage (about $0.005 a 
   - Android asks them to allow installs from whichever app opened the file (Files,
     Chrome, a messaging app).
   - Play Protect may warn about an unknown app ("Install anyway").
-  - Accessibility for the mic button is a **"Restricted setting"** for apps installed
+  - Accessibility (for the mic button and for Read aloud) is a **"Restricted setting"** for apps installed
     from a file. Tapping the switch shows "For your security, this setting is currently
     unavailable." The fix is App info → ⋮ → **Allow restricted settings**, then turning
     the switch on again. Android only adds that menu item after the switch has been

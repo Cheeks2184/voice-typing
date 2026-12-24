@@ -6,10 +6,13 @@
    - flagInputMethodEditor (Android 13+): the focused-field channel used to type text,
      the same way a keyboard does.
    - flagRetrieveInteractiveWindows + canRetrieveWindowContent: required by Android to
-     list windows (to find the keyboard's position), and for Read aloud to read the one
-     message the person taps after starting it. No other node text is ever read.
-   - The accessibility button is requested at runtime (flagRequestAccessibilityButton),
-     only while Read aloud is switched on (VoiceBubbleService.syncReadAloud).
+     list windows (to find the keyboard's position) and to paste into the focused box when
+     its app stops answering. No node text is ever read.
+   - Deliberately NO flagRequestAccessibilityButton: with it, Android's settings page would
+     have only a shortcut switch, so the mic button would need an accessibility shortcut
+     just to stay on. Read aloud, which does need the shortcut, has its own service
+     (read_aloud_service.xml). A shortcut assigned to this service just switches it off
+     and on; with Read aloud on, the setup guide spots that and offers to move it.
    - isAccessibilityTool="false": honest labelling; Android shows its full warning.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"

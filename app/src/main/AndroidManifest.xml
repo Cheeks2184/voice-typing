@@ -49,12 +49,13 @@
                 android:resource="@xml/method" />
         </service>
 
-        <!-- The floating mic button. Only the system may bind it (BIND_ACCESSIBILITY_SERVICE). -->
+        <!-- The floating mic button. Only the system may bind it (BIND_ACCESSIBILITY_SERVICE).
+             The label is how it's told apart from Read aloud in Accessibility settings. -->
         <service
             android:name=".bubble.VoiceBubbleService"
             android:enabled="@bool/bubble_supported"
             android:exported="true"
-            android:label="@string/app_name"
+            android:label="@string/a11y_bubble_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -64,8 +65,25 @@
                 android:resource="@xml/accessibility_service" />
         </service>
 
+        <!-- Read aloud: its own accessibility service, started from the accessibility
+             shortcut (see res/xml/read_aloud_service.xml for why it's separate). Android 13+,
+             matching the rest of the Read aloud UI. -->
+        <service
+            android:name=".readaloud.ReadAloudService"
+            android:enabled="@bool/bubble_supported"
+            android:exported="true"
+            android:label="@string/a11y_read_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/read_aloud_service" />
+        </service>
+
         <!-- "Read aloud" quick settings tile. Only the system may bind it. Android 13+, like
-             the accessibility service it talks to. -->
+             the Read aloud service it starts. -->
         <service
             android:name=".readaloud.ReadAloudTileService"
             android:enabled="@bool/bubble_supported"
