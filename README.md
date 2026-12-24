@@ -107,13 +107,17 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
   with the voice "sarah". The phone's built-in voices are never used.
 - **Voice libraries (Fish Audio).** Fish Audio's models (Drama 3, S3 Pro, S2…) have no
   fixed voice list on OpenRouter (`voice` is free-form). Leaving it empty gives a different
-  stock voice each time. For these, **Voice** opens a picker over Fish Audio's public voice
-  library (`readaloud/VoiceLibrary`, `settings/VoiceLibraryDialog`). It shows the most used
-  voices, or search results, in the phone's language. ▶ plays the library's own preview
-  clip (free), and picking a voice saves its ID, which is sent as `voice`, plus its name
-  for display. Switching to a Fish model starts on "Sarah", the public voice from Fish's API
-  docs, instead of a random one. The listing (`GET https://api.fish.audio/model`) needs no
-  account. Only the search words, language and page number are sent there, never your key. The picker has its own
+  stock voice each time. For these, **Voice** opens a picker over Fish Audio's own voices
+  (`readaloud/VoiceLibrary`, `settings/VoiceLibraryDialog`): the ~700 published by the
+  "Fish Official" account (`author_id=d8b0991f96b44e489422ca2ddf0bd31d`), not the uneven
+  community library. It shows the most used voices, or search results. Chips filter by
+  language (starts on the phone's language, then remembered) and Female / Male (Fish's
+  `female`/`male` tags). There's no "any voice" choice, since that gives the random
+  voice. ▶ plays the library's own preview clip (free), and picking a voice saves its ID,
+  which is sent as `voice`, plus its name for display. Switching to a Fish model starts on
+  "Sarah", a Fish Official voice used in Fish's API docs. The listing
+  (`GET https://api.fish.audio/model`) needs no account. Only the search words, filters
+  and page number are sent there, never your key. The picker has its own
   threads, previews stop when you leave the screen, and paging stops at the listing's
   `accessible_upper_bound`.
 - **Playback.** `readaloud/ReadAloudPlayer` cleans the text (`SpeechText`: no markdown
@@ -199,8 +203,28 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
 | Words to recognize | none | Sent as `keyterms[]`. If a model rejects them, the request is retried once without them, and that model is remembered for the rest of the session. |
 | Return to keyboard after inserting | on | |
 | Add a space after inserted text | on | A leading space is always added when needed (smart spacing). |
+| Write numbers as digits | on | English only (language Automatic or English). Spelled-out numbers become digits after transcription; see below. |
 | Vibrate when recording starts | off | |
 | Finish when I stop talking | off | Pause length: 1.5, 2 or 3 seconds. It only arms after real speech has been heard. |
+
+### Numbers as digits
+
+Speech models differ in whether they write "22" or "twenty two", and OpenRouter has no
+setting every model honours (`prompt` reaches only a few providers). So
+`dictation/SpokenNumbers` rewrites the transcript on the phone before it's inserted,
+following common writing style and staying conservative:
+
+- 10 and up, and any number of more than one word, become digits ("twenty two" → 22,
+  "one hundred and five" → 105, "twelve thousand five hundred" → 12,500, "five million"
+  → 5 million). One to nine on their own stay words ("one thing"), except with money,
+  percent, o'clock or a.m./p.m. ("five percent" → 5%, "twenty dollars and fifty cents" →
+  $20.50).
+- Years and decades ("nineteen ninety nine" → 1999, "twenty twenty six" → 2026, "the
+  nineteen eighties" → the 1980s), decimals ("three point five" → 3.5), ordinals from 10th
+  ("twenty first" → 21st, "December twenty second" → December 22nd) and "24/7".
+- "three thirty" becomes 3:30 only with a.m./p.m. after it or "at", "by", "until"…
+  before it. Number words side by side that aren't one number ("nine eleven") are left
+  alone, and so is anything inside a "Words to recognize" entry.
 
 ## Architecture
 
@@ -209,6 +233,7 @@ app/src/main/java/com/voicetyping/
   dictation/DictationController  Shared state machine: record → send → insert / hold / retry
   dictation/Prompts.kt       Shared wording + choices for every message state
   dictation/Clipboard.kt     Sensitive-marked clipboard for the paste fallback and "Copy text"
+  dictation/SpokenNumbers    Spelled-out numbers → digits in English transcripts (pure, unit-tested)
   bubble/VoiceBubbleService  Mic button's accessibility service: focused-field tracking, keyboard position, typing
   bubble/BubbleOverlay.kt    The floating button / bar / card (TYPE_ACCESSIBILITY_OVERLAY)
   settings/SetupGuide.kt     Guided setup pop-ups and their deep links into Settings
@@ -228,6 +253,8 @@ app/src/main/java/com/voicetyping/
   readaloud/ReadAloudOverlay Picker dim + hint, highlight, player bar, problem card
   readaloud/ReadAloudTileService  "Read aloud" quick settings tile
   readaloud/VoiceNames       Friendly names for provider voice IDs
+  readaloud/VoiceLibrary     Fish Audio's own voices: search, filters, descriptions
+  settings/VoiceLibraryDialog  "Choose a voice" picker for Fish Audio models
   update/AppUpdater          GitHub release check, download, verification, PackageInstaller session
   update/UpdateResultReceiver  Installer results (confirmation screen, failures)
   update/Versions            Version comparison (pure, unit-tested)

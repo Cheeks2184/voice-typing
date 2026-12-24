@@ -45,6 +45,28 @@ class VoiceLibraryTest {
         val names = mapOf("en" to "English", "it" to "Italian")
 
         assertEquals("Female · Young · Conversational · Narration · English", VoiceLibrary.describe(sarah) { names[it] ?: it })
+        assertEquals("Female · Young · Conversational · Narration", VoiceLibrary.describe(sarah, showLanguages = false) { names[it] ?: it })
+    }
+
+    @Test
+    fun `tags that only repeat the language are skipped`() {
+        val sheila = VoiceLibrary.Voice("f3a2", "Sheila", listOf("english", "female", "young", "en-us", "calm"), listOf("en"), null)
+        assertEquals("Female · Young · Calm", VoiceLibrary.describe(sheila, showLanguages = false) { it })
+        assertEquals("Young · Calm", VoiceLibrary.describe(sheila, showLanguages = false, skipTags = setOf("female")) { it })
+    }
+
+    @Test
+    fun `the language filter starts on the phone's language when Fish Audio has voices in it`() {
+        assertEquals("en", VoiceLibrary.defaultLanguage("en"))
+        assertEquals("ja", VoiceLibrary.defaultLanguage("JA"))
+        assertNull(VoiceLibrary.defaultLanguage("zu"))
+    }
+
+    @Test
+    fun `the phone's language uses current codes`() {
+        assertEquals("id", VoiceLibrary.phoneLanguage(java.util.Locale.forLanguageTag("id-ID")))
+        assertEquals("he", VoiceLibrary.phoneLanguage(java.util.Locale("iw", "IL")))
+        assertEquals("en", VoiceLibrary.phoneLanguage(java.util.Locale.US))
     }
 
     @Test

@@ -18,10 +18,14 @@ import java.net.URLEncoder
  * voice every time. This class searches that library so a voice can be picked by name
  * and previewed, and the chosen ID is then sent as `voice` like any other.
  *
+ * Only Fish Audio's own voices are offered (those published by its "Fish Official"
+ * account, ~700 across 60+ languages): the community library is huge and uneven, and
+ * these are the voices Fish Audio makes and tunes for its models.
+ *
  * Fish Audio's listing (`GET https://api.fish.audio/model`) works without an account or
- * key. Only the search words, the phone's language and the page number are sent; the
- * OpenRouter key never goes there. Previews are Fish Audio's own sample clips, so
- * browsing costs nothing.
+ * key. Only the search words, the language and voice filters and the page number are
+ * sent; the OpenRouter key never goes there. Previews are Fish Audio's own sample clips,
+ * so browsing costs nothing.
  *
  * Network calls block: use from a background thread.
  */
@@ -38,6 +42,9 @@ class VoiceLibrary {
         val previewUrl: String?,
     )
 
+    /** The Female / Male filter; Fish Audio tags each official voice with one or the other. */
+    enum class Gender(val tag: String) { FEMALE("female"), MALE("male") }
+
     data class Page(
         val voices: List<Voice>,
         val hasMore: Boolean,
@@ -46,17 +53,19 @@ class VoiceLibrary {
     )
 
     /**
-     * One page of voices: the most used ones when [query] is blank, otherwise the best
-     * matches for it (Fish Audio matches titles, descriptions and tags). [language] (an
-     * ISO code like "en") narrows to voices that speak it. Null if the library couldn't
+     * One page of Fish Audio's own voices: the most used first, or the best matches for
+     * [query] (Fish Audio matches names, descriptions and tags). [language] (an ISO code
+     * like "en", null for all) and [gender] narrow the list. Null if the library couldn't
      * be reached.
      */
-    fun search(query: String?, page: Int, language: String?): Page? = try {
+    fun search(query: String?, page: Int, language: String?, gender: Gender? = null): Page? = try {
         val params = buildList {
             add("page_size=$PAGE_SIZE")
             add("page_number=$page")
+            add("author_id=$OFFICIAL_AUTHOR")
             if (query.isNullOrBlank()) add("sort_by=task_count") else add("title=" + enc(query.trim()))
             if (!language.isNullOrBlank()) add("language=" + enc(language))
+            if (gender != null) add("tag=" + gender.tag)
         }.joinToString("&")
         val conn = URL("$FISH_MODELS_URL?$params").openConnection() as HttpURLConnection
         try {
@@ -82,6 +91,32 @@ class VoiceLibrary {
         private const val TAG = "VoiceTypingVoices"
         private const val FISH_MODELS_URL = "https://api.fish.audio/model"
         const val PAGE_SIZE = 30
+
+        /** Fish Audio's own account ("Fish Official"), which publishes its stock voices. */
+        private const val OFFICIAL_AUTHOR = "d8b0991f96b44e489422ca2ddf0bd31d"
+
+        /**
+         * Languages Fish Audio's own voices speak (checked against the listing, most voices
+         * first). Offered in the picker's language filter; a code missing here just isn't
+         * offered as a filter, its voices still appear under "All languages".
+         */
+        val LANGUAGES = listOf(
+            "en", "es", "pt", "ko", "ru", "ar", "ja", "tr", "fr", "zh", "de", "hi", "ca", "id",
+            "th", "it", "pl", "sv", "hu", "ms", "cs", "el", "te", "fi", "nl", "da", "bn", "ur",
+            "vi", "sw", "af", "fa", "he", "gu", "hr", "sr", "ne", "lv", "kn", "et", "mr", "tl",
+            "ta", "bg", "sq", "az", "no", "pa", "eu", "hy", "sk", "ro", "uk", "ml", "kk", "lt",
+            "am", "ka", "yo", "my", "xh", "si", "ha", "is",
+        )
+
+        /** The filter to start on: the phone's language if Fish Audio has voices for it, else all. */
+        fun defaultLanguage(phoneLanguage: String): String? = phoneLanguage.lowercase().takeIf { it in LANGUAGES }
+
+        /**
+         * The phone's language as a current ISO code. Locale.language can still give the
+         * retired codes "in" (Indonesian) and "iw" (Hebrew); the language tag never does.
+         */
+        fun phoneLanguage(locale: java.util.Locale = java.util.Locale.getDefault()): String =
+            locale.toLanguageTag().substringBefore('-').lowercase()
 
         /**
          * A dependable starting voice for library models, so choosing one doesn't leave
@@ -121,14 +156,29 @@ class VoiceLibrary {
         /**
          * A one-line description from a voice's tags and languages, e.g.
          * "Female · Young · Narration · English". At most four tags, so rows stay one line.
+         * Tags that only repeat the language ("english", "en-us") are skipped, and the
+         * languages are left off when [showLanguages] is false (the list is already
+         * filtered to one), as are [skipTags] (e.g. "female" while only female voices show).
          */
-        fun describe(voice: Voice, languageName: (String) -> String): String {
-            val tags = voice.tags.take(4).map { t ->
-                (TAG_WORDING[t.lowercase()] ?: t.replace('-', ' ')).replaceFirstChar { it.uppercase() }
-            }
-            val langs = voice.languages.take(2).map(languageName)
+        fun describe(
+            voice: Voice,
+            showLanguages: Boolean = true,
+            skipTags: Set<String> = emptySet(),
+            languageName: (String) -> String,
+        ): String {
+            val languageWords = voice.languages.flatMap {
+                listOf(it.lowercase(), java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).lowercase())
+            }.toSet()
+            val tags = voice.tags
+                .filter { t -> t.lowercase() !in languageWords && t.lowercase() !in skipTags && !LOCALE_TAG.matches(t) }
+                .take(4)
+                .map { t -> (TAG_WORDING[t.lowercase()] ?: t.replace('-', ' ')).replaceFirstChar { it.uppercase() } }
+            val langs = if (showLanguages) voice.languages.take(2).map(languageName) else emptyList()
             return (tags + langs).distinct().joinToString(" · ")
         }
+
+        /** Tags like "en-us" or "ko-kr": a locale, not a description. */
+        private val LOCALE_TAG = Regex("^[a-zA-Z]{2}-[a-zA-Z]{2}$")
 
         /** Kinder or clearer wording for a few library tags. */
         private val TAG_WORDING = mapOf("old" to "mature", "elderly" to "mature")

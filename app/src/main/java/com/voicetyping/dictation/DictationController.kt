@@ -203,9 +203,16 @@ class DictationController(
         val model = prefs.model
         val language = prefs.language
         val vocabulary = prefs.vocabulary
+        // Spelled-out numbers ("twenty two") become digits before the text is inserted;
+        // models differ in how they write numbers, so this is done here for all of them.
+        val writeDigits = prefs.numbersAsDigits && SpokenNumbers.appliesTo(language)
         network.execute {
-            val result = client.transcribe(apiKey, model, file, language, vocabulary)
-            main.post { onTranscribed(result, gen, recordedMs) }
+            var result = client.transcribe(apiKey, model, file, language, vocabulary)
+            if (writeDigits && result is TranscriptionResult.Success) {
+                result = TranscriptionResult.Success(SpokenNumbers.toDigits(result.text, vocabulary))
+            }
+            val done = result
+            main.post { onTranscribed(done, gen, recordedMs) }
         }
     }
 

@@ -264,6 +264,7 @@ class SettingsActivity : Activity() {
         card().also { group ->
             switchRow(group, getString(R.string.pref_return), null, prefs.returnToKeyboard) { prefs.returnToKeyboard = it }
             switchRow(group, getString(R.string.pref_space), null, prefs.trailingSpace) { prefs.trailingSpace = it }
+            switchRow(group, getString(R.string.pref_digits), getString(R.string.pref_digits_hint), prefs.numbersAsDigits) { prefs.numbersAsDigits = it }
             switchRow(group, getString(R.string.pref_vibrate), null, prefs.vibrateOnStart) { prefs.vibrateOnStart = it }
             switchRow(group, getString(R.string.pref_auto_finish), getString(R.string.pref_auto_finish_hint), prefs.autoFinish) {
                 prefs.autoFinish = it
@@ -648,7 +649,7 @@ class SettingsActivity : Activity() {
         voiceModelValue.text = prefs.voiceModelName
         voiceValue.text = prefs.voiceName
             ?: prefs.voice?.let { VoiceNames.displayName(it) }
-            ?: getString(if (VoiceLibrary.supports(prefs.voiceModel)) R.string.voice_lib_any else R.string.voice_default)
+            ?: getString(R.string.voice_default)
         val range = prefs.voiceSpeedRange
         speedRow.visibility = if (on && range != null) View.VISIBLE else View.GONE
         speedValue.text = getString(R.string.speed_value, speedLabel(prefs.effectiveVoiceSpeed ?: 1.0))
@@ -709,7 +710,7 @@ class SettingsActivity : Activity() {
         if (VoiceLibrary.supports(prefs.voiceModel)) {
             samplePlayer?.stop() // so the sample and a preview don't talk over each other
             voiceDialog = VoiceLibraryDialog(this, prefs.voice) { voice ->
-                prefs.chooseLibraryVoice(voice?.id, voice?.name)
+                prefs.chooseLibraryVoice(voice.id, voice.name)
                 refreshReadAloud()
                 toggleSample() // hear it in the chosen model straight away
             }.also { it.show() }

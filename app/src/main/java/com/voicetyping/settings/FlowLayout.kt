@@ -7,8 +7,8 @@ import kotlin.math.max
 
 /**
  * Lays children out left-to-right and wraps onto new lines, like words in a paragraph.
- * Used for the "Words to recognize" chips (the platform has no wrapping layout and the
- * app deliberately avoids extra libraries).
+ * Used for the "Words to recognize" chips and the voice picker's filter chips (the
+ * platform has no wrapping layout and the app deliberately avoids extra libraries).
  */
 class FlowLayout(context: Context) : ViewGroup(context) {
 

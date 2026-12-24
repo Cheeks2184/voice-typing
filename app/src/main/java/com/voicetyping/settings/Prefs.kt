@@ -45,6 +45,11 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean(TRAILING_SPACE, true)
         set(value) = prefs.edit().putBoolean(TRAILING_SPACE, value).apply()
 
+    /** Write spelled-out numbers in English dictation as digits ("twenty two" → "22"). */
+    var numbersAsDigits: Boolean
+        get() = prefs.getBoolean(NUMBERS_AS_DIGITS, true)
+        set(value) = prefs.edit().putBoolean(NUMBERS_AS_DIGITS, value).apply()
+
     var vibrateOnStart: Boolean
         get() = prefs.getBoolean(VIBRATE, false)
         set(value) = prefs.edit().putBoolean(VIBRATE, value).apply()
@@ -107,9 +112,16 @@ class Prefs(context: Context) {
         get() = prefs.getString(VOICE_MODEL_NAME, null)
             ?: if (voiceModel == DEFAULT_VOICE_MODEL) DEFAULT_VOICE_MODEL_NAME else voiceModel
 
-    /** Voice ID for [voiceModel], or null for the model's own default. */
+    /**
+     * Voice ID for [voiceModel], or null for the model's own default. Library models (Fish
+     * Audio) never go without one, since theirs is a different random voice every time:
+     * if none was picked (or "Any voice" was, before 1.2.3), they use the starting voice.
+     */
     var voice: String?
-        get() = if (prefs.contains(VOICE)) prefs.getString(VOICE, null) else DEFAULT_VOICE.takeIf { voiceModel == DEFAULT_VOICE_MODEL }
+        get() {
+            val stored = if (prefs.contains(VOICE)) prefs.getString(VOICE, null) else DEFAULT_VOICE.takeIf { voiceModel == DEFAULT_VOICE_MODEL }
+            return stored ?: VoiceLibrary.DEFAULT_VOICE.id.takeIf { VoiceLibrary.supports(voiceModel) }
+        }
         set(value) = prefs.edit().putString(VOICE, value).remove(VOICE_NAME).apply()
 
     /**
@@ -118,9 +130,10 @@ class Prefs(context: Context) {
      */
     val voiceName: String?
         get() = prefs.getString(VOICE_NAME, null)
+            ?: VoiceLibrary.DEFAULT_VOICE.name.takeIf { VoiceLibrary.supports(voiceModel) && voice == VoiceLibrary.DEFAULT_VOICE.id }
 
     /** Saves a voice picked from a voice library, with the name to show for it. */
-    fun chooseLibraryVoice(id: String?, name: String?) {
+    fun chooseLibraryVoice(id: String, name: String) {
         prefs.edit().putString(VOICE, id).putString(VOICE_NAME, name).apply()
     }
 
@@ -151,6 +164,23 @@ class Prefs(context: Context) {
             .putFloat(VOICE_SPEED_MIN, value?.start?.toFloat() ?: -1f)
             .putFloat(VOICE_SPEED_MAX, value?.endInclusive?.toFloat() ?: -1f)
             .apply()
+
+    /**
+     * The voice picker's language filter: an ISO code, or null for all languages. Starts on
+     * the phone's language (when Fish Audio has voices in it) and then remembers the choice.
+     */
+    var voiceLibraryLanguage: String?
+        get() = if (prefs.contains(VOICE_LIB_LANGUAGE)) {
+            prefs.getString(VOICE_LIB_LANGUAGE, null)?.takeIf { it in VoiceLibrary.LANGUAGES }
+        } else {
+            VoiceLibrary.defaultLanguage(VoiceLibrary.phoneLanguage())
+        }
+        set(value) = prefs.edit().putString(VOICE_LIB_LANGUAGE, value.orEmpty()).apply()
+
+    /** The voice picker's Female / Male filter, or null for both. */
+    var voiceLibraryGender: VoiceLibrary.Gender?
+        get() = prefs.getString(VOICE_LIB_GENDER, null)?.let { g -> VoiceLibrary.Gender.entries.firstOrNull { it.name == g } }
+        set(value) = prefs.edit().putString(VOICE_LIB_GENDER, value?.name).apply()
 
     /** Saves a newly chosen voice model with everything reading needs to know about it. */
     fun chooseVoiceModel(model: OpenRouterClient.VoiceModel) {
@@ -219,6 +249,9 @@ class Prefs(context: Context) {
         private const val VOCABULARY = "vocabulary"
         private const val RETURN_TO_KEYBOARD = "return_to_keyboard"
         private const val TRAILING_SPACE = "trailing_space"
+        private const val NUMBERS_AS_DIGITS = "numbers_as_digits"
+        private const val VOICE_LIB_LANGUAGE = "voice_lib_language"
+        private const val VOICE_LIB_GENDER = "voice_lib_gender"
         private const val VIBRATE = "vibrate_on_start"
         private const val AUTO_FINISH = "auto_finish"
         private const val AUTO_FINISH_DELAY = "auto_finish_delay_ms"

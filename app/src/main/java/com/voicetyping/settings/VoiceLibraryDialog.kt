@@ -34,12 +34,13 @@ import java.util.concurrent.RejectedExecutionException
  * "Choose a voice" for voice models that take any voice from a library (Fish Audio),
  * instead of a fixed list.
  *
- * A search box over the library (the most used voices when empty), one row per voice with
- * its name and a short description, a ▶ button that plays the library's own preview clip
- * (free, nothing is sent to OpenRouter), and "Show more" for the next page. Tapping a row
- * picks that voice; [onChosen] then saves it and plays a sample in the chosen model, the
- * same as the fixed-list picker. "Any voice" keeps the provider's default (a different
- * voice each time).
+ * A search box over Fish Audio's own voices (the most used when empty), filter chips for
+ * language and Female / Male (remembered in [Prefs]), one row per voice with its name and
+ * a short description, a ▶ button that plays the library's own preview clip (free,
+ * nothing is sent to OpenRouter), and "Show more" for the next page. Tapping a row picks
+ * that voice; [onChosen] then saves it and plays a sample in the chosen model, the same as
+ * the fixed-list picker. There's deliberately no "any voice" choice: leaving the voice
+ * empty makes the model pick a different random voice every time.
  *
  * Searches run on the dialog's own threads (never queued behind an update download, and a
  * slow old search can't hold up a new one); results from an older search are ignored.
@@ -49,11 +50,9 @@ import java.util.concurrent.RejectedExecutionException
 class VoiceLibraryDialog(
     private val activity: Activity,
     private val currentVoiceId: String?,
-    /** The picked voice, or null for "Any voice". */
-    private val onChosen: (VoiceLibrary.Voice?) -> Unit,
+    private val onChosen: (VoiceLibrary.Voice) -> Unit,
 ) {
     private sealed class Row {
-        object AnyVoice : Row()
         data class Voice(val voice: VoiceLibrary.Voice) : Row()
         object More : Row()
         data class Status(val text: String, val loading: Boolean, val retry: Boolean) : Row()
@@ -64,7 +63,12 @@ class VoiceLibraryDialog(
     private val main = Handler(Looper.getMainLooper())
     private val dp = activity.resources.displayMetrics.density
     private fun px(v: Int) = (v * dp).toInt()
-    private val language = Locale.getDefault().language.takeIf { it.length == 2 }
+    private val prefs = Prefs(activity)
+    private var language: String? = prefs.voiceLibraryLanguage
+    private var gender: VoiceLibrary.Gender? = prefs.voiceLibraryGender
+    private lateinit var filters: FlowLayout
+    private lateinit var languageChip: TextView
+    private val genderChips = linkedMapOf<VoiceLibrary.Gender, TextView>()
 
     private val rows = mutableListOf<Row>()
     private var query = ""
@@ -136,10 +140,14 @@ class VoiceLibraryDialog(
         content.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             marginStart = px(20); marginEnd = px(20)
         })
+        // The chips' 48dp touch height includes 6dp of space above and below the pill.
+        filters = FlowLayout(activity).apply { setPadding(px(20), px(4), px(20), 0) }
+        content.addView(filters)
+        buildFilters()
         caption = TextView(activity).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(activity.getColor(R.color.settings_text_secondary))
-            setPadding(px(20), px(14), px(20), px(4))
+            setPadding(px(20), px(6), px(20), px(4))
         }
         content.addView(caption)
         list = ListView(activity).apply {
@@ -147,17 +155,17 @@ class VoiceLibraryDialog(
             divider = null
             setOnItemClickListener { _, _, position, _ ->
                 when (val row = rows[position]) {
-                    Row.AnyVoice -> choose(null)
                     is Row.Voice -> choose(row.voice)
                     Row.More -> load(reset = false)
                     is Row.Status -> if (row.retry) load(reset = rows.none { it is Row.Voice })
                 }
             }
         }
-        // A fixed size, so the dialog doesn't jump around as results arrive: a share of the
-        // screen that leaves room for the title, search box and buttons even in landscape.
+        // A fixed size, so the dialog doesn't jump around as results arrive: what's left of
+        // the screen after the title, search box, filter chips, caption and buttons (about
+        // 300dp together), at most 360dp, so it also fits a landscape phone.
         val screenHeight = activity.resources.displayMetrics.heightPixels
-        val listHeight = (screenHeight * 0.42f).toInt().coerceIn(px(140), px(360))
+        val listHeight = (screenHeight - px(300)).coerceIn(px(110), px(360))
         content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight))
 
         dialog = AlertDialog.Builder(activity)
@@ -186,6 +194,9 @@ class VoiceLibraryDialog(
         if (dialog?.isShowing != true || activity.isDestroyed) return
         val gen = if (reset) ++generation else generation
         if (reset) {
+            // The clip playing may belong to a voice the new results don't include, which
+            // would leave it playing with no stop button on screen.
+            stopPreview()
             page = 1
             reachable = Int.MAX_VALUE
         } else {
@@ -200,21 +211,20 @@ class VoiceLibraryDialog(
         rows += Row.Status(activity.getString(R.string.voice_lib_loading), loading = true, retry = false)
         adapter.notifyDataSetChanged()
         if (reset) list.setSelection(0)
+        val lang = language
+        val sex = gender
         val task = Runnable {
             if (gen != generation) return@Runnable // a newer search started before this one ran
-            val result = library.search(q, requestedPage, language)
+            val result = library.search(q, requestedPage, lang, sex)
             main.post {
                 if (gen != generation || dialog?.isShowing != true) return@post
                 rows.removeAll { it is Row.Status }
                 when {
                     result == null -> {
                         if (!reset) page-- // so "Try again" asks for the same page
-                        // "Any voice" needs no library, so it's always on offer.
-                        if (reset && q.isEmpty()) rows += Row.AnyVoice
                         rows += Row.Status(activity.getString(R.string.voice_lib_failed), loading = false, retry = true)
                     }
                     else -> {
-                        if (reset && q.isEmpty()) rows += Row.AnyVoice
                         result.reachable?.let { reachable = it }
                         val known = rows.filterIsInstance<Row.Voice>().map { it.voice.id }.toSet()
                         val fresh = result.voices.filter { it.id !in known }
@@ -222,7 +232,7 @@ class VoiceLibraryDialog(
                         // Fish Audio keeps saying "more" past what it will actually return.
                         val more = result.hasMore && fresh.isNotEmpty() && requestedPage * VoiceLibrary.PAGE_SIZE < reachable
                         when {
-                            rows.none { it is Row.Voice } && q.isNotEmpty() ->
+                            rows.none { it is Row.Voice } ->
                                 rows += Row.Status(activity.getString(R.string.voice_lib_empty), loading = false, retry = false)
                             more -> rows += Row.More
                         }
@@ -238,7 +248,93 @@ class VoiceLibraryDialog(
         }
     }
 
-    private fun choose(voice: VoiceLibrary.Voice?) {
+    // ------------------------------------------------------------------ filters
+
+    /**
+     * Language chip (opens a list), then Female and Male filter chips: tap one to show only
+     * those voices, tap it again for both. (No separate "All" chip, so the row fits on one
+     * line on narrow phones.) The chips are made once and updated in place, so a screen
+     * reader keeps its place on the chip that was tapped.
+     */
+    private fun buildFilters() {
+        languageChip = filterChip().apply { setOnClickListener { pickLanguage() } }
+        filters.addView(languageChip)
+        for (g in VoiceLibrary.Gender.entries) {
+            val chip = filterChip().apply {
+                setOnClickListener {
+                    gender = if (gender == g) null else g
+                    prefs.voiceLibraryGender = gender
+                    updateFilters()
+                    load(reset = true)
+                }
+            }
+            genderChips[g] = chip
+            filters.addView(chip)
+        }
+        updateFilters()
+    }
+
+    private fun updateFilters() {
+        val langName = language?.let(::languageName) ?: activity.getString(R.string.voice_lib_language_all)
+        languageChip.text = activity.getString(R.string.voice_lib_language_chip, langName)
+        languageChip.contentDescription = activity.getString(R.string.voice_lib_language_desc, langName)
+        for ((g, chip) in genderChips) {
+            val on = gender == g
+            val name = activity.getString(if (g == VoiceLibrary.Gender.FEMALE) R.string.voice_lib_female else R.string.voice_lib_male)
+            chip.text = if (on) activity.getString(R.string.voice_lib_filter_checked, name) else name
+            chip.contentDescription = activity.getString(R.string.voice_lib_only, name)
+            chip.stateDescription = activity.getString(if (on) R.string.voice_lib_filter_on else R.string.voice_lib_filter_off)
+            chip.isSelected = on
+            chip.setTextColor(activity.getColor(if (on) R.color.on_accent else R.color.settings_text))
+            chip.typeface = Typeface.create(if (on) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            chip.background = chipBackground(on)
+        }
+    }
+
+    /** "All languages", the phone's language, then the rest by name. */
+    private fun pickLanguage() {
+        val phone = VoiceLibrary.phoneLanguage()
+        val codes = listOf<String?>(null) + VoiceLibrary.LANGUAGES.sortedWith(
+            compareBy<String>({ it != phone }, { languageName(it).lowercase(Locale.getDefault()) })
+        )
+        val names = codes.map { it?.let(::languageName) ?: activity.getString(R.string.voice_lib_language_all) }
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.voice_lib_language_title)
+            .setSingleChoiceItems(names.toTypedArray(), codes.indexOf(language).coerceAtLeast(0)) { d, which ->
+                d.dismiss()
+                if (codes[which] == language) return@setSingleChoiceItems
+                language = codes[which]
+                prefs.voiceLibraryLanguage = language
+                updateFilters()
+                load(reset = true)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    /** A one-line pill: 36dp to see, 48dp to touch (the background is inset top and bottom). */
+    private fun filterChip() = TextView(activity).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        setTextColor(activity.getColor(R.color.settings_text))
+        background = chipBackground(false)
+        setPadding(px(14), 0, px(14), 0)
+        minHeight = px(48)
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+    }
+
+    private fun chipBackground(selected: Boolean) = InsetDrawable(
+        activity.getDrawable(if (selected) R.drawable.bg_pill_accent else R.drawable.bg_filter_chip),
+        0, px(6), 0, px(6),
+    )
+
+    private fun languageName(code: String): String =
+        Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault())
+            .ifEmpty { code }
+            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+
+    private fun choose(voice: VoiceLibrary.Voice) {
         dialog?.dismiss()
         onChosen(voice)
     }
@@ -306,15 +402,15 @@ class VoiceLibraryDialog(
     // ------------------------------------------------------------------ rows
 
     private fun rowView(row: Row): View = when (row) {
-        Row.AnyVoice -> voiceRow(
-            name = activity.getString(R.string.voice_lib_any),
-            detail = activity.getString(R.string.voice_lib_any_hint),
-            selected = currentVoiceId == null,
-            voice = null,
-        )
         is Row.Voice -> voiceRow(
             name = row.voice.name,
-            detail = VoiceLibrary.describe(row.voice) { code -> Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault()).ifEmpty { code } },
+            // Repeating the chosen language or gender on every row is noise.
+            detail = VoiceLibrary.describe(
+                row.voice,
+                showLanguages = language == null,
+                skipTags = setOfNotNull(gender?.tag),
+                languageName = ::languageName,
+            ),
             selected = row.voice.id == currentVoiceId,
             voice = row.voice,
         )
@@ -351,7 +447,7 @@ class VoiceLibraryDialog(
      * when chosen. Screen readers get the row as one item ("Sarah, Female · Young…,
      * chosen") plus the separately labelled preview button.
      */
-    private fun voiceRow(name: String, detail: String, selected: Boolean, voice: VoiceLibrary.Voice?): View =
+    private fun voiceRow(name: String, detail: String, selected: Boolean, voice: VoiceLibrary.Voice): View =
         LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -397,11 +493,11 @@ class VoiceLibraryDialog(
         }
 
     /** ▶ / ■ in a 40dp circle (48dp to touch), with a spinner while the clip downloads. */
-    private fun previewButton(name: String, voice: VoiceLibrary.Voice?): View {
-        val active = voice != null && voice.id == previewingId
+    private fun previewButton(name: String, voice: VoiceLibrary.Voice): View {
+        val active = voice.id == previewingId
         val loading = active && previewLoading
         val frame = android.widget.FrameLayout(activity)
-        frame.visibility = if (voice?.previewUrl != null) View.VISIBLE else View.INVISIBLE
+        frame.visibility = if (voice.previewUrl != null) View.VISIBLE else View.INVISIBLE
         frame.addView(ImageButton(activity).apply {
             setImageResource(if (active) R.drawable.ic_stop else R.drawable.ic_play)
             imageTintList = activity.getColorStateList(if (active) R.color.on_accent else R.color.accent)
@@ -419,7 +515,7 @@ class VoiceLibraryDialog(
             }
             // Not focusable, so the ListView row itself stays tappable around it.
             isFocusable = false
-            if (voice != null) setOnClickListener { togglePreview(voice) }
+            setOnClickListener { togglePreview(voice) }
         }, android.widget.FrameLayout.LayoutParams(px(48), px(48)))
         if (loading) {
             frame.addView(ProgressBar(activity).apply {
