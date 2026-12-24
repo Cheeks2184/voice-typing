@@ -63,9 +63,9 @@
     <string name="pref_model">Speech model</string>
     <string name="pref_language">Language</string>
     <string name="pref_vocabulary">Words to recognize</string>
-    <string name="pref_vocabulary_hint">Names, jargon</string>
+    <string name="pref_vocabulary_hint">Names and terms that often come out wrong</string>
     <string name="pref_return">Return to keyboard after inserting</string>
-    <string name="pref_space">Add a space after inserted text</string>
+    <string name="pref_space">Add a space after your text</string>
     <string name="pref_digits">Write numbers as digits</string>
     <string name="pref_digits_hint">“Twenty two” becomes 22. Works in English.</string>
     <string name="pref_vibrate">Vibrate when recording starts</string>
@@ -77,7 +77,7 @@
 
     <string name="key_missing">Not added</string>
     <string name="key_checking">Checking…</string>
-    <string name="key_ok">Connected ✓</string>
+    <string name="key_ok">Connected</string>
     <string name="key_rejected">Not accepted</string>
     <string name="key_unchecked">Saved</string>
     <string name="key_dialog_title">OpenRouter key</string>
@@ -93,7 +93,6 @@
     <string name="vocab_add_hint">e.g. Kiyori, Supabase</string>
     <string name="vocab_remove">Remove “%1$s”?</string>
 
-    <string name="setup_header">Finish setting up</string>
     <string name="setup_mic_row">Allow microphone access</string>
     <string name="setup_enable_row">Turn on Voice typing in your keyboard list</string>
     <string name="setup_rivals_row">Turn off %1$s so HeliBoard\'s mic opens Voice typing</string>
@@ -120,9 +119,27 @@
     <string name="a11y_read_label">Voice typing Read aloud</string>
     <string name="read_a11y_description">Reads a message out loud in the voice you chose in Voice typing. Press the shortcut, then tap the message you want to hear.\n\nThis access is used only to find the one message you tap, after you start Read aloud. That message is sent to the voice service to be spoken, and nothing else on your screen is read or saved.</string>
     <!-- Ways to dictate + guided setup -->
-    <string name="section_modes">Ways to dictate</string>
-    <string name="pref_bubble">Mic button next to text fields</string>
-    <string name="pref_bubble_hint">Works with any keyboard</string>
+    <!-- Settings home: the status line under the app name -->
+    <string name="status_ready">Ready.</string>
+    <string name="status_ready_both">Tap the mic next to any text box to dictate, or press the accessibility button to hear a message.</string>
+    <string name="status_ready_dictate">Tap the mic next to any text box to dictate.</string>
+    <string name="status_ready_keyboard">Tap HeliBoard\'s mic key to dictate.</string>
+    <string name="status_ready_listen">Press the accessibility button, then tap a message to hear it.</string>
+    <string name="status_off">You\'re all set up.</string>
+    <string name="status_off_body">Turn on the mic button below to start dictating.</string>
+    <string name="status_off_body_keyboard">Turn on HeliBoard\'s mic key below to start dictating.</string>
+    <plurals name="status_steps">
+        <item quantity="one">One step left.</item>
+        <item quantity="other">%d steps left.</item>
+    </plurals>
+    <plurals name="status_steps_body">
+        <item quantity="one">Finish it and you\'re ready to go.</item>
+        <item quantity="other">Finish these and you\'re ready to go.</item>
+    </plurals>
+    <string name="section_dictation">Dictation</string>
+    <string name="section_account">Account and updates</string>
+    <string name="pref_bubble">Mic button</string>
+    <string name="pref_bubble_hint">Shows up next to the box you\'re typing in</string>
     <string name="pref_keyboard_mode">HeliBoard mic key</string>
     <string name="pref_keyboard_mode_hint">Opens when you tap HeliBoard\'s mic</string>
     <string name="pref_hidden_apps">Mic button hidden in</string>
@@ -177,8 +194,8 @@
     <string name="voice_lib_language_title">Voice language</string>
     <string name="voice_lib_language_desc">Language: %1$s. Change</string>
     <string name="voice_lib_only">%1$s voices only</string>
-    <string name="voice_lib_filter_on">On</string>
-    <string name="voice_lib_filter_off">Off</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
     <string name="voice_lib_language_chip">%1$s  ▾</string>
     <string name="voice_lib_filter_checked">✓  %1$s</string>
     <string name="voice_lib_female">Female</string>
@@ -198,7 +215,6 @@
     <string name="voice_pick_title">Choose a voice</string>
     <string name="play_sample">Play a sample</string>
     <string name="stop_sample">Stop sample</string>
-    <string name="read_setup_needed">Finish setting up Read aloud</string>
     <string name="sample_text">Hi! This is how your messages will sound when Voice typing reads them to you.</string>
     <string name="sample_failed">Couldn\'t play the sample. Check your connection and key.</string>
     <string name="pref_tile">Add to quick settings</string>
@@ -237,7 +253,6 @@
     <string name="read_off_body">Turn it on to hear messages in the voice you chose.</string>
 
     <!-- Updates -->
-    <string name="section_about">About</string>
     <string name="about_version">Version %1$s</string>
     <string name="update_check">Check for updates</string>
     <string name="update_checking">Checking…</string>

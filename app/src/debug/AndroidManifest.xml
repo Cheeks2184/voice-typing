@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: a screenshot helper for checking the UI on emulators whose screen
+     capture comes back black (headless test images). Never part of a release build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.voicetyping.debug.SnapshotInit"
+            android:authorities="com.voicetyping.debug.snapshot"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.voicetyping.R
+import com.voicetyping.ui.Fonts
 import com.voicetyping.dictation.Prompts
 import com.voicetyping.ime.WaveformView
 import kotlin.math.abs
@@ -93,7 +94,7 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         isIndeterminate = true
         indeterminateTintList = context.getColorStateList(R.color.accent)
     }
-    private val barWorking = text(13f, R.color.panel_text).apply { text = context.getString(R.string.working_title) }
+    private val barWorking = text(14f, R.color.panel_text).apply { text = context.getString(R.string.working_title) }
     private val barMiddle = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -107,8 +108,8 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         setPadding(px(16), px(14), px(14), px(12))
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
-    private val cardTitle = text(15f, R.color.panel_text)
-    private val cardBody = text(13f, R.color.panel_text_secondary).apply { setPadding(0, px(3), 0, px(12)) }
+    private val cardTitle = text(16f, R.color.panel_text).apply { typeface = Fonts.extrabold(context) }
+    private val cardBody = text(14f, R.color.panel_text_secondary).apply { setPadding(0, px(4), 0, px(12)) }
     private val cardSecondary = pill(R.drawable.bg_pill_surface_raised, R.color.panel_text)
     private val cardPrimary = pill(R.drawable.bg_pill_accent, R.color.on_accent)
 
@@ -343,6 +344,7 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
     }
 
     private fun pill(bg: Int, textColor: Int) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        typeface = Fonts.semibold(context)
         background = context.getDrawable(bg)
         setTextColor(context.getColor(textColor))
         compoundDrawableTintList = context.getColorStateList(textColor)
@@ -352,10 +354,11 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         minWidth = px(88)
         minimumWidth = px(88)
         setPadding(px(16), 0, px(16), 0)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
     }
 
     private fun text(sp: Float, color: Int) = TextView(context).apply {
+        typeface = Fonts.regular(context)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         setTextColor(context.getColor(color))
     }

@@ -12,21 +12,26 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.InsetDrawable
 import android.provider.Settings
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -38,19 +43,28 @@ import com.voicetyping.readaloud.ReadAloudPlayer
 import com.voicetyping.readaloud.ReadAloudTileService
 import com.voicetyping.readaloud.VoiceLibrary
 import com.voicetyping.readaloud.VoiceNames
+import com.voicetyping.ui.DialogStyle
+import com.voicetyping.ui.Fonts
+import com.voicetyping.ui.WaveMark
 import com.voicetyping.update.AppUpdater
 import com.voicetyping.update.Versions
 import java.util.concurrent.Executors
 
 /**
  * The app's only screen (opened from the app drawer, or from the panel when something
- * needs fixing). Layout follows the approved mockup: a setup checklist that disappears
- * once everything is ready, then key/model/language, vocabulary chips, and toggles; then
- * Read aloud (voice model, voice, speed, sample, tile) and About (version, updates). An
- * update card appears at the very top when GitHub has a newer version.
+ * needs fixing). The 1.3.0 "Studio" design (mockup: scratchpad redesign.html, described in
+ * README "Design"):
+ *  - a header with the waveform mark, the app name and a status line that says what's
+ *    left to set up or how to use what's on;
+ *  - an update banner and numbered setup steps, each only when needed;
+ *  - Dictation (teal): the mic button, language, speech model, words to recognize, then
+ *    typing options;
+ *  - Read aloud (amber): its switch, then voice model, voice, speed, sample, tile;
+ *  - Account and updates: the OpenRouter key and version, then the privacy note.
  *
- * Built in code rather than XML because almost every row is the same "title + value"
- * or "title + switch" shape; the helpers at the bottom keep that consistent.
+ * Built in code rather than XML because almost every row is one of four shapes; the
+ * helpers at the bottom keep them consistent. HeliBoard rows only appear where
+ * [Prefs.KEYBOARD_MODE_OFFERED].
  */
 class SettingsActivity : Activity() {
 
@@ -61,6 +75,8 @@ class SettingsActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
 
     private lateinit var content: LinearLayout
+    /** The sentence under the app name (see [refreshStatus]). */
+    private lateinit var statusText: TextView
     private lateinit var setupCard: LinearLayout
     private lateinit var keyValue: TextView
     private lateinit var modelValue: TextView
@@ -86,8 +102,6 @@ class SettingsActivity : Activity() {
     private lateinit var speedRow: View
     private lateinit var sampleLabel: TextView
     private lateinit var tileRow: View
-    /** "Finish setting up Read aloud": shown while it's on but can't be started yet. */
-    private lateinit var readSetupRow: View
     /** The open "Choose a voice" library picker, so leaving the screen can stop its previews. */
     private var voiceDialog: VoiceLibraryDialog? = null
     /** The voice catalog, kept after the first load so the voice list opens instantly. */
@@ -113,7 +127,7 @@ class SettingsActivity : Activity() {
         guide = SetupGuide(this, prefs, secrets)
         updater = AppUpdater(this)
         awaiting = savedInstanceState?.getString(STATE_AWAITING)?.let { SetupGuide.Step.valueOf(it) }
-        buildUi()
+        buildUi(animate = savedInstanceState == null)
         if (intent.getBooleanExtra(EXTRA_REQUEST_MIC, false)) requestMic()
         secrets.getApiKey()?.let { checkKey(it) }
     }
@@ -193,111 +207,160 @@ class SettingsActivity : Activity() {
 
     // ------------------------------------------------------------------ layout
 
-    private fun buildUi() {
+    /**
+     * Builds the screen: the header (mark, name, status line), the update banner and setup
+     * steps (each shown only when needed), then Dictation, Read aloud, and Account and
+     * updates. [animate] plays the header's one intro animation (first open only, not after
+     * rotating).
+     */
+    private fun buildUi(animate: Boolean) {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(getColor(R.color.settings_bg))
             isFillViewport = true
+            clipToPadding = false
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(16), px(16), px(16), px(24))
+            setPadding(px(16), 0, px(16), px(32))
         }
-        scroll.addView(content)
+        // One centred column at most MAX_COLUMN_DP wide, so rows don't stretch edge to edge
+        // in landscape or on tablets. (Rotating recreates the screen, so this stays right.)
+        val columnDp = minOf(resources.configuration.screenWidthDp, MAX_COLUMN_DP)
+        scroll.addView(content, FrameLayout.LayoutParams(px(columnDp), WRAP, Gravity.CENTER_HORIZONTAL))
         setContentView(scroll)
 
         // Edge-to-edge (Android 15+): keep content clear of the status and navigation bars.
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Keep the column inside the space the side bars and camera cutout leave.
+            val room = resources.displayMetrics.widthPixels - bars.left - bars.right
+            val width = minOf(px(MAX_COLUMN_DP), room)
+            if (content.layoutParams.width != width) {
+                content.layoutParams = content.layoutParams.apply { this.width = width }
+            }
             insets
         }
 
+        // ---- header: the one bold moment on the screen
+        val mark = WaveMark(this)
+        content.addView(mark, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+            topMargin = px(28)
+            bottomMargin = px(14)
+            marginStart = px(4)
+        })
         content.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             setTextColor(getColor(R.color.settings_text))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(px(4), px(8), px(4), px(16))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            typeface = Fonts.extrabold(this@SettingsActivity)
+            letterSpacing = -0.015f
+            setPadding(px(4), 0, px(4), 0)
+            isAccessibilityHeading = true
         })
+        statusText = TextView(this).apply {
+            setTextColor(getColor(R.color.settings_text_secondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setLineSpacing(0f, 1.2f)
+            setPadding(px(4), px(10), px(4), px(22))
+            // Read out when it changes (a setup step done, a feature switched on).
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            // A comfortable reading width on tablets and landscape.
+            maxWidth = px(MAX_TEXT_DP)
+        }
+        content.addView(statusText, LinearLayout.LayoutParams(WRAP, WRAP))
+        if (animate) mark.playIntro()
 
-        updateCard = card().also { it.visibility = View.GONE; content.addView(it) }
-        setupCard = card().also { content.addView(it) }
+        updateCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_banner)
+            visibility = View.GONE
+        }
+        content.addView(updateCard, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = px(12) })
+        setupCard = group().also { content.addView(it) }
 
-        content.addView(sectionLabel(getString(R.string.section_modes)))
-        card().also { group ->
+        // ---- Dictation (teal)
+        content.addView(heading(R.string.section_dictation))
+        group().also { g ->
             // The mic button only exists on Android 13+; on Android 12 the row is left out
             // entirely rather than offering a switch that can never work.
             if (Prefs.BUBBLE_SUPPORTED) {
-                switchRow(group, getString(R.string.pref_bubble), getString(R.string.pref_bubble_hint), prefs.bubbleEnabled) { on ->
+                featureRow(g, R.drawable.ic_mic, Accent.SPEAK, R.string.pref_bubble, R.string.pref_bubble_hint, prefs.bubbleEnabled) { on ->
                     prefs.bubbleEnabled = on
                     refreshSetup()
                     if (on && !guide.accessibilityOn()) openGuide(SetupGuide.Step.ACCESSIBILITY)
                 }
             }
-            hiddenValue = valueRow(group, getString(R.string.pref_hidden_apps)) { manageHiddenApps() }
-            hiddenRow = hiddenValue.parent as View
-            switchRow(group, getString(R.string.pref_keyboard_mode), getString(R.string.pref_keyboard_mode_hint), prefs.keyboardMode) { on ->
-                prefs.keyboardMode = on
-                refreshSetup()
-                if (on && !guide.keyboardEnabled()) openGuide(SetupGuide.Step.KEYBOARD)
+            // HeliBoard's mic key: hidden for now wherever the mic button works (see
+            // Prefs.KEYBOARD_MODE_OFFERED).
+            if (Prefs.KEYBOARD_MODE_OFFERED) {
+                featureRow(g, R.drawable.ic_keyboard, Accent.SPEAK, R.string.pref_keyboard_mode, R.string.pref_keyboard_mode_hint, prefs.keyboardMode) { on ->
+                    prefs.keyboardMode = on
+                    refreshSetup()
+                    if (on && !guide.keyboardEnabled()) openGuide(SetupGuide.Step.KEYBOARD)
+                }
             }
-            content.addView(group)
+            hiddenValue = valueRow(g, R.string.pref_hidden_apps) { manageHiddenApps() }
+            hiddenRow = hiddenValue.parent as View
+            languageValue = valueRow(g, R.string.pref_language) { pickLanguage() }
+            modelValue = valueRow(g, R.string.pref_model) { pickModel() }
+            // Title and chips are one block, so the group's divider doesn't split them.
+            g.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(textBlock(getString(R.string.pref_vocabulary), getString(R.string.pref_vocabulary_hint)).apply {
+                    setPadding(px(16), px(14), px(16), px(12))
+                })
+                chips = FlowLayout(this@SettingsActivity).apply { setPadding(px(16), 0, px(16), px(12)) }
+                addView(chips)
+            })
+            content.addView(g)
         }
 
-        card().also { group ->
-            keyValue = valueRow(group, getString(R.string.pref_key)) { editKey() }
-            modelValue = valueRow(group, getString(R.string.pref_model)) { pickModel() }
-            languageValue = valueRow(group, getString(R.string.pref_language)) { pickLanguage() }
-            content.addView(group)
-        }
-
-        card().also { group ->
-            val header = rowContainer(clickable = false)
-            header.addView(title(getString(R.string.pref_vocabulary)), weighted())
-            header.addView(secondary(getString(R.string.pref_vocabulary_hint)))
-            group.addView(header)
-            chips = FlowLayout(this).apply { setPadding(px(16), 0, px(16), px(14)) }
-            group.addView(chips)
-            content.addView(group)
-        }
-
-        card().also { group ->
-            switchRow(group, getString(R.string.pref_return), null, prefs.returnToKeyboard) { prefs.returnToKeyboard = it }
-            switchRow(group, getString(R.string.pref_space), null, prefs.trailingSpace) { prefs.trailingSpace = it }
-            switchRow(group, getString(R.string.pref_digits), getString(R.string.pref_digits_hint), prefs.numbersAsDigits) { prefs.numbersAsDigits = it }
-            switchRow(group, getString(R.string.pref_vibrate), null, prefs.vibrateOnStart) { prefs.vibrateOnStart = it }
-            switchRow(group, getString(R.string.pref_auto_finish), getString(R.string.pref_auto_finish_hint), prefs.autoFinish) {
+        group().also { g ->
+            if (Prefs.KEYBOARD_MODE_OFFERED) {
+                switchRow(g, R.string.pref_return, null, prefs.returnToKeyboard) { prefs.returnToKeyboard = it }
+            }
+            switchRow(g, R.string.pref_space, null, prefs.trailingSpace) { prefs.trailingSpace = it }
+            switchRow(g, R.string.pref_digits, R.string.pref_digits_hint, prefs.numbersAsDigits) { prefs.numbersAsDigits = it }
+            switchRow(g, R.string.pref_vibrate, null, prefs.vibrateOnStart) { prefs.vibrateOnStart = it }
+            switchRow(g, R.string.pref_auto_finish, R.string.pref_auto_finish_hint, prefs.autoFinish) {
                 prefs.autoFinish = it
                 autoDelayRow.visibility = if (it) View.VISIBLE else View.GONE
             }
-            autoDelayValue = valueRow(group, getString(R.string.pref_auto_delay)) { pickDelay() }
+            autoDelayValue = valueRow(g, R.string.pref_auto_delay) { pickDelay() }
             autoDelayRow = autoDelayValue.parent as View
             autoDelayRow.visibility = if (prefs.autoFinish) View.VISIBLE else View.GONE
-            content.addView(group)
+            content.addView(g)
         }
 
+        // ---- Read aloud (amber)
         if (Prefs.BUBBLE_SUPPORTED) buildReadAloudSection()
 
-        content.addView(sectionLabel(getString(R.string.section_about)))
-        card().also { group ->
+        // ---- Account and updates
+        content.addView(heading(R.string.section_account))
+        group().also { g ->
+            keyValue = valueRow(g, R.string.pref_key) { editKey() }
             val row = rowContainer(clickable = true)
             row.addView(title(getString(R.string.about_version, Versions.display(updater.installedVersion))), weighted())
-            versionValue = TextView(this).apply {
-                text = getString(R.string.update_check)
-                setTextColor(getColor(R.color.accent))
-                textSize = 14f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                setPadding(px(12), 0, 0, 0)
-            }
+            versionValue = actionText(getString(R.string.update_check), Accent.SPEAK)
             row.addView(versionValue)
             row.setOnClickListener { checkForUpdate(manual = true) }
-            group.addView(row)
-            content.addView(group)
+            g.addView(row)
+            content.addView(g)
         }
 
-        content.addView(secondary(getString(R.string.privacy_note)).apply {
-            setPadding(px(6), px(4), px(6), 0)
-            textSize = 12f
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(px(6), px(14), px(6), 0)
+            addView(ImageView(this@SettingsActivity).apply {
+                setImageResource(R.drawable.ic_lock)
+                imageTintList = getColorStateList(R.color.settings_text_secondary)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(px(16), px(16)).apply { marginEnd = px(10); topMargin = px(1) })
+            addView(secondary(getString(R.string.privacy_note)).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setLineSpacing(0f, 1.25f)
+            }, weighted())
         })
 
         refreshValues()
@@ -311,28 +374,31 @@ class SettingsActivity : Activity() {
             keyStatus == OpenRouterClient.KeyCheck.REJECTED -> getString(R.string.key_rejected)
             else -> getString(R.string.key_unchecked)
         }
-        keyValue.setTextColor(getColor(when (keyStatus) {
+        val keyColor = getColor(when (keyStatus) {
             OpenRouterClient.KeyCheck.VALID -> R.color.positive
             OpenRouterClient.KeyCheck.REJECTED -> R.color.warning
             else -> R.color.settings_text_secondary
-        }.takeIf { secrets.hasApiKey() } ?: R.color.warning))
-        modelValue.text = prefs.model
+        }.takeIf { secrets.hasApiKey() } ?: R.color.warning)
+        keyValue.setTextColor(keyColor)
+        // A small status light in front of "Connected" / "Not accepted" / "Not added".
+        val showDot = !secrets.hasApiKey() || keyStatus == OpenRouterClient.KeyCheck.VALID || keyStatus == OpenRouterClient.KeyCheck.REJECTED
+        keyValue.setCompoundDrawablesRelativeWithIntrinsicBounds(if (showDot) statusDot(keyColor) else null, null, null, null)
+        modelValue.text = prefs.modelName
         languageValue.text = Prefs.languageLabel(prefs.language)
         autoDelayValue.text = delayLabel(prefs.autoFinishDelayMs)
         rebuildChips()
         refreshHiddenApps()
     }
 
-    /** The checklist at the top: one row per pending step, each opening its pop-up. Hidden when done. */
+    /**
+     * The numbered setup steps under the header (one row per pending step, each opening
+     * its pop-up; the next one to do has the filled button), and the status line. The
+     * steps disappear once everything is ready.
+     */
     private fun refreshSetup() {
         setupCard.removeAllViews()
         val pending = guide.pending()
-        if (pending.isNotEmpty()) {
-            setupCard.addView(secondary(getString(R.string.setup_header)).apply {
-                setPadding(px(16), px(14), px(16), px(4))
-            })
-        }
-        pending.forEach { step ->
+        pending.forEachIndexed { i, step ->
             val action = getString(when (step) {
                 SetupGuide.Step.MIC, SetupGuide.Step.ACCESSIBILITY, SetupGuide.Step.UNLOCK -> R.string.allow
                 SetupGuide.Step.KEY -> R.string.add
@@ -340,10 +406,57 @@ class SettingsActivity : Activity() {
                 SetupGuide.Step.RIVALS -> R.string.fix
                 SetupGuide.Step.READ_SHORTCUT -> R.string.set_up
             })
-            actionRow(setupCard, guide.rowLabel(step), action) { openGuide(step) }
+            // Read aloud's step is amber like the rest of Read aloud; the others are teal.
+            val accent = if (step == SetupGuide.Step.READ_SHORTCUT) Accent.LISTEN else Accent.SPEAK
+            val row = rowContainer(clickable = true)
+            row.addView(TextView(this).apply {
+                text = java.text.NumberFormat.getIntegerInstance().format(i + 1)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setStroke(px(2), getColor(accent.color))
+                }
+                setTextColor(getColor(accent.color))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Fonts.extrabold(this@SettingsActivity)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(px(26), px(26)).apply { marginEnd = px(14) })
+            // Later steps are quieter (grey text), so the eye lands on the one to do now.
+            row.addView(title(guide.rowLabel(step)).apply {
+                if (i > 0) setTextColor(getColor(R.color.settings_text_secondary))
+            }, weighted())
+            row.addView(
+                if (i == 0) pillLabel(action, accent) else actionText(action, accent),
+                LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = px(12) },
+            )
+            row.setOnClickListener { openGuide(step) }
+            setupCard.addView(row)
         }
         setupCard.visibility = if (pending.isEmpty()) View.GONE else View.VISIBLE
+        refreshStatus(pending)
         refreshValues()
+    }
+
+    /** The sentence under the app name: what's left to set up, or how to use what's on. */
+    private fun refreshStatus(pending: List<SetupGuide.Step>) {
+        val dictation = prefs.bubbleEnabled || prefs.keyboardModeActive
+        val (lead, body) = when {
+            pending.isNotEmpty() ->
+                resources.getQuantityString(R.plurals.status_steps, pending.size, pending.size) to
+                    resources.getQuantityString(R.plurals.status_steps_body, pending.size)
+            dictation || prefs.readAloudEnabled -> getString(R.string.status_ready) to getString(when {
+                prefs.bubbleEnabled && prefs.readAloudEnabled -> R.string.status_ready_both
+                prefs.bubbleEnabled -> R.string.status_ready_dictate
+                prefs.keyboardModeActive -> R.string.status_ready_keyboard
+                else -> R.string.status_ready_listen
+            })
+            else -> getString(R.string.status_off) to
+                getString(if (Prefs.BUBBLE_SUPPORTED) R.string.status_off_body else R.string.status_off_body_keyboard)
+        }
+        statusText.text = SpannableString("$lead $body").apply {
+            setSpan(TypefaceSpan(Fonts.semibold(this@SettingsActivity)), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(getColor(R.color.settings_text)), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun refreshHiddenApps() {
@@ -356,17 +469,19 @@ class SettingsActivity : Activity() {
         val hidden = prefs.bubbleHiddenApps.toList().sortedBy { appLabel(it).lowercase() }
         if (hidden.isEmpty()) return
         val keepHidden = BooleanArray(hidden.size) { true }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.hidden_apps_title)
-            .setMultiChoiceItems(hidden.map { appLabel(it) }.toTypedArray(), BooleanArray(hidden.size)) { _, which, checked ->
-                keepHidden[which] = !checked
-            }
-            .setPositiveButton(R.string.save) { _, _ ->
-                prefs.bubbleHiddenApps = hidden.filterIndexed { i, _ -> keepHidden[i] }.toSet()
-                refreshHiddenApps()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.hidden_apps_title)
+                .setMultiChoiceItems(hidden.map { appLabel(it) }.toTypedArray(), BooleanArray(hidden.size)) { _, which, checked ->
+                    keepHidden[which] = !checked
+                }
+                .setPositiveButton(R.string.save) { _, _ ->
+                    prefs.bubbleHiddenApps = hidden.filterIndexed { i, _ -> keepHidden[i] }.toSet()
+                    refreshHiddenApps()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            primary = true,
+        )
     }
 
     private fun appLabel(pkg: String): String = try {
@@ -391,34 +506,38 @@ class SettingsActivity : Activity() {
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             hint = "sk-or-…"
             isSingleLine = true
+            // Password fields switch to a typewriter font; keep the app's.
+            typeface = Fonts.regular(this@SettingsActivity)
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.key_dialog_title)
-            .setMessage(R.string.key_dialog_body)
-            .setView(padded(input))
-            .setPositiveButton(R.string.save) { _, _ ->
-                val value = input.text.toString().trim()
-                if (value.isNotEmpty()) {
-                    secrets.setApiKey(value)
-                    keyStatus = null
-                    refreshSetup()
-                    checkKey(value)
-                    continueGuide()
-                }
-            }
-            .apply {
-                if (secrets.hasApiKey()) {
-                    setNeutralButton(R.string.remove) { _, _ ->
-                        secrets.clearApiKey(); keyStatus = null; refreshSetup()
-                    }
-                } else {
-                    setNeutralButton(R.string.get_key) { _, _ ->
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openrouter.ai/keys")))
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.key_dialog_title)
+                .setMessage(R.string.key_dialog_body)
+                .setView(padded(input))
+                .setPositiveButton(R.string.save) { _, _ ->
+                    val value = input.text.toString().trim()
+                    if (value.isNotEmpty()) {
+                        secrets.setApiKey(value)
+                        keyStatus = null
+                        refreshSetup()
+                        checkKey(value)
+                        continueGuide()
                     }
                 }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+                .apply {
+                    if (secrets.hasApiKey()) {
+                        setNeutralButton(R.string.remove) { _, _ ->
+                            secrets.clearApiKey(); keyStatus = null; refreshSetup()
+                        }
+                    } else {
+                        setNeutralButton(R.string.get_key) { _, _ ->
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://openrouter.ai/keys")))
+                        }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            primary = true,
+        )
     }
 
     private fun checkKey(key: String) {
@@ -438,7 +557,7 @@ class SettingsActivity : Activity() {
             val models = try { client.listSpeechModels() } catch (e: Exception) { null }
             main.post {
                 if (isDestroyed) return@post
-                modelValue.text = prefs.model
+                modelValue.text = prefs.modelName
                 showModelDialog(models)
             }
         }
@@ -455,19 +574,20 @@ class SettingsActivity : Activity() {
             }
         } + SpannableString(getString(R.string.model_type_own))
         val current = list.indexOfFirst { it.id == prefs.model }
-        AlertDialog.Builder(this)
-            .setTitle(if (models == null) getString(R.string.model_list_failed) else getString(R.string.pref_model))
-            .setSingleChoiceItems(labels.toTypedArray<CharSequence>(), current) { dialog, which ->
-                dialog.dismiss()
-                if (which < list.size) {
-                    prefs.model = list[which].id
-                    refreshValues()
-                } else {
-                    typeModel()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(if (models == null) getString(R.string.model_list_failed) else getString(R.string.pref_model))
+                .setSingleChoiceItems(labels.toTypedArray<CharSequence>(), current) { dialog, which ->
+                    dialog.dismiss()
+                    if (which < list.size) {
+                        prefs.chooseModel(list[which])
+                        refreshValues()
+                    } else {
+                        typeModel()
+                    }
                 }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun typeModel() {
@@ -476,41 +596,45 @@ class SettingsActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             isSingleLine = true
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.model_type_own)
-            .setView(padded(input))
-            .setPositiveButton(R.string.save) { _, _ ->
-                input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.model = it; refreshValues() }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.model_type_own)
+                .setView(padded(input))
+                .setPositiveButton(R.string.save) { _, _ ->
+                    input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { prefs.model = it; refreshValues() }
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            primary = true,
+        )
     }
 
     private fun pickLanguage() {
         val current = Prefs.LANGUAGES.indexOfFirst { it.first == prefs.language }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.pref_language)
-            .setSingleChoiceItems(Prefs.LANGUAGES.map { it.second }.toTypedArray(), current) { dialog, which ->
-                prefs.language = Prefs.LANGUAGES[which].first
-                refreshValues()
-                dialog.dismiss()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.pref_language)
+                .setSingleChoiceItems(Prefs.LANGUAGES.map { it.second }.toTypedArray(), current) { dialog, which ->
+                    prefs.language = Prefs.LANGUAGES[which].first
+                    refreshValues()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun pickDelay() {
         val choices = Prefs.AUTO_FINISH_CHOICES_MS
         val current = choices.indexOf(prefs.autoFinishDelayMs).coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.pref_auto_delay)
-            .setSingleChoiceItems(choices.map { delayLabel(it) }.toTypedArray(), current) { dialog, which ->
-                prefs.autoFinishDelayMs = choices[which]
-                refreshValues()
-                dialog.dismiss()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.pref_auto_delay)
+                .setSingleChoiceItems(choices.map { delayLabel(it) }.toTypedArray(), current) { dialog, which ->
+                    prefs.autoFinishDelayMs = choices[which]
+                    refreshValues()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+        )
     }
 
     private fun addWords() {
@@ -518,34 +642,38 @@ class SettingsActivity : Activity() {
             hint = getString(R.string.vocab_add_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.vocab_add_title)
-            .setMessage(R.string.vocab_add_body)
-            .setView(padded(input))
-            .setPositiveButton(R.string.add) { _, _ ->
-                val existing = prefs.vocabulary
-                val added = input.text.split(',', '\n')
-                    .map { it.trim().take(MAX_TERM_LENGTH) }
-                    .filter { it.isNotEmpty() && existing.none { e -> e.equals(it, ignoreCase = true) } }
-                    .distinctBy { it.lowercase() }
-                if (added.isNotEmpty()) {
-                    prefs.vocabulary = existing + added
-                    rebuildChips()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.vocab_add_title)
+                .setMessage(R.string.vocab_add_body)
+                .setView(padded(input))
+                .setPositiveButton(R.string.add) { _, _ ->
+                    val existing = prefs.vocabulary
+                    val added = input.text.split(',', '\n')
+                        .map { it.trim().take(MAX_TERM_LENGTH) }
+                        .filter { it.isNotEmpty() && existing.none { e -> e.equals(it, ignoreCase = true) } }
+                        .distinctBy { it.lowercase() }
+                    if (added.isNotEmpty()) {
+                        prefs.vocabulary = existing + added
+                        rebuildChips()
+                    }
                 }
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+                .setNegativeButton(android.R.string.cancel, null),
+            primary = true,
+        )
     }
 
     private fun confirmRemoveWord(word: String) {
-        AlertDialog.Builder(this)
-            .setMessage(getString(R.string.vocab_remove, word))
-            .setPositiveButton(R.string.remove) { _, _ ->
-                prefs.vocabulary = prefs.vocabulary.filterNot { it == word }
-                rebuildChips()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setMessage(getString(R.string.vocab_remove, word))
+                .setPositiveButton(R.string.remove) { _, _ ->
+                    prefs.vocabulary = prefs.vocabulary.filterNot { it == word }
+                    rebuildChips()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            primary = true,
+        )
     }
 
     private fun requestMic() {
@@ -575,68 +703,42 @@ class SettingsActivity : Activity() {
     // ------------------------------------------------------------------ read aloud
 
     /**
-     * "Read aloud" section: the switch, then (only while it's on) the voice choices, a
-     * sample, and the quick settings tile. Android 13+ only, like the service it uses.
+     * "Read aloud" section (amber): the switch, then (only while it's on) the voice choices,
+     * a sample, and the quick settings tile. Android 13+ only, like the service it uses.
      */
     private fun buildReadAloudSection() {
-        content.addView(sectionLabel(getString(R.string.section_read_aloud)))
-        card().also { group ->
-            switchRow(group, getString(R.string.pref_read_aloud), getString(R.string.pref_read_aloud_hint), prefs.readAloudEnabled) { on ->
+        content.addView(heading(R.string.section_read_aloud))
+        group().also { g ->
+            featureRow(g, R.drawable.ic_speaker, Accent.LISTEN, R.string.pref_read_aloud, R.string.pref_read_aloud_hint, prefs.readAloudEnabled) { on ->
                 prefs.readAloudEnabled = on
                 if (!on) samplePlayer?.stop()
                 refreshSetup()
                 refreshReadAloud()
                 if (on) readAloudSetupStep()?.let { openGuide(it) }
             }
-            // Shown first so an unfinished setup is the first thing seen after turning it on.
-            readSetupRow = rowContainer(clickable = true).apply {
-                addView(secondary(getString(R.string.read_setup_needed)).apply {
-                    setTextColor(getColor(R.color.accent))
-                    textSize = 14f
-                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-                }, weighted())
-                addView(secondary(" ›").apply { setTextColor(getColor(R.color.accent)) })
-                setOnClickListener { readAloudSetupStep()?.let { openGuide(it) } }
-            }
-            group.addView(readSetupRow)
-            voiceModelValue = valueRow(group, getString(R.string.pref_voice_model)) { pickVoiceModel() }
-            // Model names are words, not IDs: cut them at the end, not the middle.
-            voiceModelValue.ellipsize = android.text.TextUtils.TruncateAt.END
-            voiceValue = valueRow(group, getString(R.string.pref_voice)) { pickVoice() }
-            speedValue = valueRow(group, getString(R.string.pref_voice_speed)) { pickSpeed() }
+            voiceModelValue = valueRow(g, R.string.pref_voice_model) { pickVoiceModel() }
+            voiceValue = valueRow(g, R.string.pref_voice) { pickVoice() }
+            speedValue = valueRow(g, R.string.pref_voice_speed) { pickSpeed() }
             speedRow = speedValue.parent as View
-            sampleLabel = TextView(this).apply {
-                setTextColor(getColor(R.color.accent))
-                textSize = 14f
-                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            sampleLabel = actionText(getString(R.string.play_sample), Accent.LISTEN).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
-                compoundDrawableTintList = getColorStateList(R.color.accent)
-                compoundDrawablePadding = px(8)
+                compoundDrawableTintList = getColorStateList(R.color.listen)
+                compoundDrawablePadding = px(10)
             }
             val sampleRow = rowContainer(clickable = true).apply {
                 addView(sampleLabel, weighted())
                 setOnClickListener { toggleSample() }
             }
-            group.addView(sampleRow)
-            val tileValue: TextView
+            g.addView(sampleRow)
             tileRow = rowContainer(clickable = true).apply {
-                val texts = LinearLayout(this@SettingsActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    addView(title(getString(R.string.pref_tile)))
-                    addView(secondary(getString(R.string.pref_tile_hint)).apply { textSize = 12f; setPadding(0, px(2), 0, 0) })
-                }
-                addView(texts, weighted())
-                tileValue = secondary(getString(R.string.add)).apply {
-                    setTextColor(getColor(R.color.accent))
-                    textSize = 14f
-                    setPadding(px(12), 0, 0, 0)
-                }
-                addView(tileValue)
+                addView(textBlock(getString(R.string.pref_tile), getString(R.string.pref_tile_hint)), weighted())
+                addView(actionText(getString(R.string.add), Accent.LISTEN).apply { setPadding(px(12), 0, 0, 0) })
                 setOnClickListener { requestTile() }
             }
-            group.addView(tileRow)
+            g.addView(tileRow)
             readAloudDetails = listOf(voiceModelValue.parent as View, voiceValue.parent as View, speedRow, sampleRow, tileRow)
-            content.addView(group)
+            content.addView(g)
         }
         refreshReadAloud()
     }
@@ -645,7 +747,6 @@ class SettingsActivity : Activity() {
         if (!::readAloudDetails.isInitialized) return
         val on = prefs.readAloudEnabled
         readAloudDetails.forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
-        readSetupRow.visibility = if (on && readAloudSetupStep() != null) View.VISIBLE else View.GONE
         voiceModelValue.text = prefs.voiceModelName
         voiceValue.text = prefs.voiceName
             ?: prefs.voice?.let { VoiceNames.displayName(it) }
@@ -688,21 +789,23 @@ class SettingsActivity : Activity() {
             val price = when (val p = m.dollarsPerThousandChars) {
                 null -> null
                 0.0 -> getString(R.string.voice_free)
-                else -> getString(R.string.voice_price, "$" + "%.3f".format(p).trimEnd('0').trimEnd('.'))
+                else -> getString(R.string.voice_price, "$" + java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 3 }.format(p))
             }
             twoLine(m.name, price)
         }
         val current = models.indexOfFirst { it.id == prefs.voiceModel }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.voice_list_title)
-            .setSingleChoiceItems(labels.toTypedArray<CharSequence>(), current) { dialog, which ->
-                dialog.dismiss()
-                samplePlayer?.stop()
-                prefs.chooseVoiceModel(models[which])
-                refreshReadAloud()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.voice_list_title)
+                .setSingleChoiceItems(labels.toTypedArray<CharSequence>(), current) { dialog, which ->
+                    dialog.dismiss()
+                    samplePlayer?.stop()
+                    prefs.chooseVoiceModel(models[which])
+                    refreshReadAloud()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            listen = true,
+        )
     }
 
     private fun pickVoice() {
@@ -728,35 +831,43 @@ class SettingsActivity : Activity() {
         }
         val names = VoiceNames.displayNames(voices)
         val current = voices.indexOf(prefs.voice)
-        AlertDialog.Builder(this)
-            .setTitle(R.string.voice_pick_title)
-            .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
-                dialog.dismiss()
-                samplePlayer?.stop()
-                prefs.voice = voices[which]
-                refreshReadAloud()
-                toggleSample() // hear it straight away
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.voice_pick_title)
+                .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
+                    dialog.dismiss()
+                    samplePlayer?.stop()
+                    prefs.voice = voices[which]
+                    refreshReadAloud()
+                    toggleSample() // hear it straight away
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            listen = true,
+        )
     }
 
     private fun pickSpeed() {
         val range = prefs.voiceSpeedRange ?: return
         val choices = (Prefs.SPEED_CHOICES.filter { it in range } + 1.0).distinct().sorted()
         val current = choices.indexOfFirst { kotlin.math.abs(it - (prefs.effectiveVoiceSpeed ?: 1.0)) < 0.001 }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.pref_voice_speed)
-            .setSingleChoiceItems(choices.map { getString(R.string.speed_value, speedLabel(it)) }.toTypedArray(), current) { dialog, which ->
-                dialog.dismiss()
-                prefs.voiceSpeed = choices[which]
-                refreshReadAloud()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        DialogStyle.show(
+            AlertDialog.Builder(this)
+                .setTitle(R.string.pref_voice_speed)
+                .setSingleChoiceItems(choices.map { getString(R.string.speed_value, speedLabel(it)) }.toTypedArray(), current) { dialog, which ->
+                    dialog.dismiss()
+                    prefs.voiceSpeed = choices[which]
+                    refreshReadAloud()
+                }
+                .setNegativeButton(android.R.string.cancel, null),
+            listen = true,
+        )
     }
 
-    private fun speedLabel(v: Double) = "%.2f".format(v).trimEnd('0').trimEnd('.').let { if ('.' in it) it else "$it.0" }
+    /** "1.0", "1.35", in the phone's own number style (a comma on many phones). */
+    private fun speedLabel(v: Double): String = java.text.NumberFormat.getNumberInstance().apply {
+        minimumFractionDigits = 1
+        maximumFractionDigits = 2
+    }.format(v)
 
     /** Plays (or stops) a short sentence in the chosen voice, using the real Read aloud player. */
     private fun toggleSample() {
@@ -859,8 +970,9 @@ class SettingsActivity : Activity() {
     }
 
     /**
-     * The card at the top: what's new, plus Not now / Update. While busy, [progressText]
-     * replaces the buttons, with a bar when the download [percent] is known.
+     * The banner at the top (inverted ink block): what's new, plus Not now / Update. While
+     * busy, [progressText] replaces the buttons, with a bar when the download [percent] is
+     * known.
      */
     private fun renderUpdateCard(progressText: String? = null, percent: Int? = null) {
         val release = availableUpdate
@@ -870,18 +982,26 @@ class SettingsActivity : Activity() {
             return
         }
         updateCard.visibility = View.VISIBLE
+        val onInverse = getColor(R.color.on_inverse)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(16), px(14), px(16), px(12))
+            setPadding(px(18), px(18), px(18), px(14))
         }
-        body.addView(title(getString(R.string.update_title, release.displayVersion)).apply {
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        body.addView(TextView(this).apply {
+            text = getString(R.string.update_title, release.displayVersion)
+            setTextColor(onInverse)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            typeface = Fonts.extrabold(this@SettingsActivity)
         })
         if (release.notes.isNotEmpty()) {
-            body.addView(secondary(release.notes).apply {
-                setPadding(0, px(4), 0, 0)
-                setLineSpacing(0f, 1.1f)
-                // Keep the card short; the full notes are on the release page.
+            body.addView(TextView(this).apply {
+                text = release.notes
+                setTextColor(onInverse)
+                alpha = 0.8f
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(0, px(6), 0, 0)
+                setLineSpacing(0f, 1.2f)
+                // Keep the banner short; the full notes are on the release page.
                 maxLines = 4
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
@@ -890,25 +1010,30 @@ class SettingsActivity : Activity() {
             body.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 100
                 progress = percent
-                progressTintList = getColorStateList(R.color.accent)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = px(12)
-            })
+                progressTintList = getColorStateList(R.color.speak)
+                progressBackgroundTintList = getColorStateList(R.color.on_inverse_raised)
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(14) })
         }
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, px(12), 0, 0)
+            setPadding(0, px(14), 0, 0)
         }
         if (progressText != null) {
-            actions.addView(secondary(progressText))
+            actions.addView(TextView(this).apply {
+                text = progressText
+                setTextColor(onInverse)
+                alpha = 0.8f
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
         } else {
             actions.addView(pillButton(getString(R.string.not_now), primary = false) {
                 prefs.skippedUpdate = release.tag
                 renderUpdateCard()
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)).apply { marginEnd = px(8) })
+            }, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = px(8) })
             actions.addView(pillButton(getString(R.string.update_action), primary = true) { startUpdate(release) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)))
+                LinearLayout.LayoutParams(WRAP, WRAP))
         }
         body.addView(actions)
         updateCard.addView(body)
@@ -980,22 +1105,53 @@ class SettingsActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ view helpers
+    //
+    // The screen's building blocks. Every row is one of: a feature row (icon tile, title,
+    // hint, switch) that opens a section, a value row (title, value, chevron), a switch
+    // row, or an action row (coloured text). Rows sit in flat groups with inset hairlines;
+    // colour follows the feature (Accent), never decoration.
+
+    /** Which feature a control belongs to: dictation is teal, Read aloud is amber. */
+    private enum class Accent(val color: Int, val soft: Int, val track: Int) {
+        SPEAK(R.color.speak, R.color.speak_soft, R.color.switch_track_speak),
+        LISTEN(R.color.listen, R.color.listen_soft, R.color.switch_track_listen),
+    }
 
     private fun px(v: Int) = (v * dp).toInt()
 
-    private fun card() = LinearLayout(this).apply {
+    /** A settings group: a flat rounded card with hairlines between its (visible) rows. */
+    private fun group() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setBackgroundResource(R.drawable.bg_card)
         clipToOutline = true
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { bottomMargin = px(12) }
+        showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
+        // Inset from the start edge only, like the text it sits under.
+        dividerDrawable = InsetDrawable(GradientDrawable().apply {
+            setColor(getColor(R.color.settings_divider))
+            setSize(1, maxOf(1, px(1)))
+        }, px(16), 0, 0, 0)
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = px(10) }
+    }
+
+    private fun heading(text: Int) = TextView(this).apply {
+        setText(text)
+        setTextColor(getColor(R.color.settings_text))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        typeface = Fonts.extrabold(this@SettingsActivity)
+        letterSpacing = -0.01f
+        isAccessibilityHeading = true
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            topMargin = px(18)
+            bottomMargin = px(10)
+            marginStart = px(4)
+        }
     }
 
     private fun rowContainer(clickable: Boolean) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = px(52)
-        setPadding(px(16), px(10), px(16), px(10))
+        minimumHeight = px(56)
+        setPadding(px(16), px(12), px(16), px(12))
         if (clickable) {
             setBackgroundResource(R.drawable.bg_row)
             isClickable = true
@@ -1003,83 +1159,152 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun sectionLabel(text: String) = secondary(text).apply {
-        textSize = 13f
-        setPadding(px(6), px(4), px(6), px(8))
-    }
-
-    private fun weighted() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+    private fun weighted() = LinearLayout.LayoutParams(0, WRAP, 1f)
 
     private fun title(text: String) = TextView(this).apply {
         this.text = text
         setTextColor(getColor(R.color.settings_text))
-        textSize = 15f
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
     }
 
     private fun secondary(text: String) = TextView(this).apply {
         this.text = text
         setTextColor(getColor(R.color.settings_text_secondary))
-        textSize = 13f
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
     }
 
+    /** Title with an optional smaller hint under it. */
+    private fun textBlock(label: String, hint: String?) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(title(label))
+        if (hint != null) addView(secondary(hint).apply {
+            setPadding(0, px(2), 0, 0)
+            setLineSpacing(0f, 1.1f)
+            // Even line lengths, so a hint never leaves one word alone on its last line.
+            breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
+        })
+    }
+
+    /** Coloured, semibold text for things you tap: "Check for updates", "Add", "Play a sample". */
+    private fun actionText(text: String, accent: Accent) = TextView(this).apply {
+        this.text = text
+        setTextColor(getColor(accent.color))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        typeface = Fonts.semibold(this@SettingsActivity)
+    }
+
+    private fun chevron(color: Int = R.color.settings_text_secondary) = ImageView(this).apply {
+        setImageResource(R.drawable.ic_chevron)
+        imageTintList = getColorStateList(color)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = LinearLayout.LayoutParams(px(18), px(18)).apply { marginStart = px(4) }
+    }
+
+    /** An 8dp coloured light, drawn in front of a status ("Connected"). */
+    private fun statusDot(color: Int) = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+        setSize(px(8), px(8))
+    }.also { keyValue.compoundDrawablePadding = px(7) }
+
     /** "Title ........ value ›" row; returns the value view so callers can update it. */
-    private fun valueRow(group: LinearLayout, label: String, onClick: () -> Unit): TextView {
+    private fun valueRow(group: LinearLayout, label: Int, onClick: () -> Unit): TextView {
         val row = rowContainer(clickable = true)
-        row.addView(title(label), weighted())
-        val value = secondary("").apply {
-            gravity = Gravity.END
+        row.addView(title(getString(label)), weighted())
+        val value = TextView(this).apply {
+            setTextColor(getColor(R.color.settings_text_secondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-            maxWidth = (resources.displayMetrics.widthPixels * 0.5f).toInt()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = (resources.displayMetrics.widthPixels * 0.45f).toInt()
             setPadding(px(12), 0, 0, 0)
         }
         row.addView(value)
-        row.addView(secondary(" ›"))
+        row.addView(chevron())
         row.setOnClickListener { onClick() }
         group.addView(row)
         return value
     }
 
-    private fun switchRow(group: LinearLayout, label: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-        val row = rowContainer(clickable = true)
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(title(label))
-            if (hint != null) addView(secondary(hint).apply { textSize = 12f; setPadding(0, px(2), 0, 0) })
+    /**
+     * The row that switches a whole feature on: a tinted icon tile, a larger title, a hint
+     * and the switch, in the feature's colour.
+     */
+    private fun featureRow(group: LinearLayout, icon: Int, accent: Accent, label: Int, hint: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val row = rowContainer(clickable = true).apply { setPadding(px(16), px(16), px(16), px(16)) }
+        row.addView(ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = getColorStateList(accent.color)
+            background = GradientDrawable().apply {
+                cornerRadius = 13 * dp
+                setColor(getColor(accent.soft))
+            }
+            setPadding(px(10), px(10), px(10), px(10))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(px(42), px(42)).apply { marginEnd = px(14) })
+        val texts = textBlock(getString(label), getString(hint))
+        (texts.getChildAt(0) as TextView).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = Fonts.semibold(this@SettingsActivity)
         }
         row.addView(texts, weighted())
-        val toggle = Switch(this).apply {
-            isChecked = checked
-            setPadding(px(12), 0, 0, 0)
-            setOnCheckedChangeListener { _, isOn -> onChange(isOn) }
-            contentDescription = label
-        }
-        row.addView(toggle)
-        row.setOnClickListener { toggle.toggle() }
+        attachSwitch(row, accent, checked, onChange)
         group.addView(row)
     }
 
-    private fun actionRow(group: LinearLayout, label: String, action: String, onClick: () -> Unit) {
+    private fun switchRow(group: LinearLayout, label: Int, hint: Int?, checked: Boolean, onChange: (Boolean) -> Unit) {
         val row = rowContainer(clickable = true)
-        row.addView(title(label).apply { textSize = 14f }, weighted())
-        row.addView(TextView(this).apply {
-            text = action
-            setTextColor(getColor(R.color.accent))
-            textSize = 14f
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setPadding(px(12), 0, 0, 0)
-        })
-        row.setOnClickListener { onClick() }
+        row.addView(textBlock(getString(label), hint?.let { getString(it) }), weighted())
+        attachSwitch(row, Accent.SPEAK, checked, onChange)
         group.addView(row)
+    }
+
+    /**
+     * Adds the app's switch (a 48x28dp pill in the feature's colour) to [row]. The whole row
+     * is the control: tapping anywhere flips it, and TalkBack hears one "switch, on/off"
+     * item with the row's text instead of two separate things to focus.
+     */
+    private fun attachSwitch(row: LinearLayout, accent: Accent, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val toggle = Switch(this).apply {
+            thumbDrawable = getDrawable(R.drawable.switch_thumb)
+            trackDrawable = getDrawable(R.drawable.switch_track)
+            thumbTintList = getColorStateList(R.color.switch_thumb)
+            trackTintList = getColorStateList(accent.track)
+            showText = false
+            background = null
+            isChecked = checked
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnCheckedChangeListener { _, isOn ->
+                // TalkBack announces the new state when it changes.
+                row.stateDescription = getString(if (isOn) R.string.state_on else R.string.state_off)
+                onChange(isOn)
+            }
+        }
+        row.stateDescription = getString(if (checked) R.string.state_on else R.string.state_off)
+        row.addView(toggle, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = px(12) })
+        row.setOnClickListener { toggle.toggle() }
+        row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Switch::class.java.name
+                info.isCheckable = true
+                info.isChecked = toggle.isChecked
+            }
+        }
     }
 
     private fun chip(text: String, add: Boolean, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
-        textSize = 13f
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTextColor(getColor(if (add) R.color.settings_text_secondary else R.color.settings_text))
-        setBackgroundResource(if (add) R.drawable.bg_chip_add else R.drawable.bg_chip)
-        setPadding(px(12), px(7), px(12), px(7))
-        minHeight = px(36)
+        if (add) typeface = Fonts.semibold(this@SettingsActivity)
+        // Drawn 40dp tall inside a 48dp touch target (4dp transparent above and below).
+        background = InsetDrawable(getDrawable(if (add) R.drawable.bg_chip_add else R.drawable.bg_chip), 0, px(4), 0, px(4))
+        setPadding(px(13), px(12), px(13), px(12))
+        minHeight = px(48)
         gravity = Gravity.CENTER
         contentDescription = if (add) text else getString(R.string.vocab_remove, text)
         setOnClickListener { onClick() }
@@ -1096,18 +1321,36 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /** Rounded pill button, filled with the accent for the main choice. */
+    /** The filled label on the next setup step (the row itself takes the tap). */
+    private fun pillLabel(label: String, accent: Accent) = TextView(this).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        typeface = Fonts.semibold(this@SettingsActivity)
+        setTextColor(getColor(if (accent == Accent.LISTEN) R.color.on_listen else R.color.on_speak))
+        setBackgroundResource(if (accent == Accent.LISTEN) R.drawable.bg_pill_listen else R.drawable.bg_pill_accent)
+        // Grows with large text instead of clipping.
+        minHeight = px(36)
+        setPadding(px(16), px(6), px(16), px(6))
+        isDuplicateParentStateEnabled = true
+    }
+
+    /** Pill button on the update banner: teal for the main choice, translucent otherwise. */
     private fun pillButton(label: String, primary: Boolean, onClick: () -> Unit) =
         android.widget.Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             text = label
             isAllCaps = false
             stateListAnimator = null
-            textSize = 13f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Fonts.semibold(this@SettingsActivity)
             minWidth = px(88)
             minimumWidth = px(88)
-            setPadding(px(16), 0, px(16), 0)
-            setBackgroundResource(if (primary) R.drawable.bg_pill_accent else R.drawable.bg_chip)
-            setTextColor(getColor(if (primary) R.color.on_accent else R.color.settings_text))
+            // 48dp to touch, taller with large text.
+            minHeight = px(48)
+            minimumHeight = px(48)
+            setPadding(px(18), px(8), px(18), px(8))
+            setBackgroundResource(if (primary) R.drawable.bg_pill_accent else R.drawable.bg_pill_inverse)
+            setTextColor(getColor(if (primary) R.color.on_speak else R.color.on_inverse))
             setOnClickListener { onClick() }
         }
 
@@ -1125,6 +1368,12 @@ class SettingsActivity : Activity() {
         private const val STATE_AWAITING = "awaiting_step"
         /** OpenRouter rejects vocabulary terms longer than 100 characters. */
         private const val MAX_TERM_LENGTH = 100
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+        /** Widest the settings column gets (tablets, landscape). */
+        private const val MAX_COLUMN_DP = 640
+        /** Widest the header's status line gets (tablets, landscape). */
+        private const val MAX_TEXT_DP = 420
         /** How often opening settings looks for a new version on GitHub. */
         private const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
     }

@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.voicetyping.R
+import com.voicetyping.ui.Fonts
 import com.voicetyping.ime.WaveformView
 import kotlin.math.abs
 import kotlin.math.sin
@@ -73,6 +74,7 @@ class ReadAloudOverlay(private val context: Context, private val callbacks: Call
         elevation = px(8).toFloat()
         setPadding(px(16), px(2), px(2), px(2))
         addView(TextView(context).apply {
+            typeface = Fonts.semibold(context)
             text = context.getString(R.string.read_pick_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(context.getColor(R.color.panel_text))
@@ -92,7 +94,7 @@ class ReadAloudOverlay(private val context: Context, private val callbacks: Call
     private val highlightView = View(context).apply {
         background = GradientDrawable().apply {
             cornerRadius = px(14).toFloat()
-            setStroke(px(3), context.getColor(R.color.accent))
+            setStroke(px(3), context.getColor(R.color.listen))
             setColor(0x00000000)
         }
     }
@@ -107,13 +109,14 @@ class ReadAloudOverlay(private val context: Context, private val callbacks: Call
         setPadding(px(7), 0, px(7), 0)
     }
     private val barStop = roundButton(R.drawable.ic_stop, R.drawable.bg_circle_surface_raised, R.color.panel_text, R.string.read_stop)
-    private val barToggle = roundButton(R.drawable.ic_pause, R.drawable.bg_circle_accent, R.color.on_accent, R.string.read_pause)
-    private val barWave = WaveformView(context).apply { barColor = context.getColor(R.color.accent) }
+    private val barToggle = roundButton(R.drawable.ic_pause, R.drawable.bg_circle_listen, R.color.on_listen, R.string.read_pause)
+    private val barWave = WaveformView(context).apply { barColor = context.getColor(R.color.listen) }
     private val barSpinner = ProgressBar(context).apply {
         isIndeterminate = true
-        indeterminateTintList = context.getColorStateList(R.color.accent)
+        indeterminateTintList = context.getColorStateList(R.color.listen)
     }
     private val barLabel = TextView(context).apply {
+        typeface = Fonts.regular(context)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         setTextColor(context.getColor(R.color.panel_text))
         maxLines = 1
@@ -129,16 +132,18 @@ class ReadAloudOverlay(private val context: Context, private val callbacks: Call
         setPadding(px(16), px(14), px(14), px(12))
     }
     private val cardTitle = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        typeface = Fonts.extrabold(context)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         setTextColor(context.getColor(R.color.panel_text))
     }
     private val cardBody = TextView(context).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        typeface = Fonts.regular(context)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setTextColor(context.getColor(R.color.panel_text_secondary))
-        setPadding(0, px(3), 0, px(12))
+        setPadding(0, px(4), 0, px(12))
     }
     private val cardSecondary = pill(R.drawable.bg_pill_surface_raised, R.color.panel_text)
-    private val cardPrimary = pill(R.drawable.bg_pill_accent, R.color.on_accent)
+    private val cardPrimary = pill(R.drawable.bg_pill_listen, R.color.on_listen)
 
     /** One window for the bar or the card (never both), one for the picker, one for the highlight. */
     private val panelRoot = FrameLayout(context)
@@ -400,6 +405,7 @@ class ReadAloudOverlay(private val context: Context, private val callbacks: Call
     }
 
     private fun pill(bg: Int, textColor: Int) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        typeface = Fonts.semibold(context)
         background = context.getDrawable(bg)
         setTextColor(context.getColor(textColor))
         isAllCaps = false

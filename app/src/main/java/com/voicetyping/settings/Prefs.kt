@@ -15,9 +15,23 @@ class Prefs(context: Context) {
 
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    /** Speech model ID. Setting it directly (a typed-in name) forgets the display name. */
     var model: String
         get() = prefs.getString(MODEL, null)?.takeIf { it.isNotBlank() } ?: OpenRouterClient.DEFAULT_MODEL
-        set(value) = prefs.edit().putString(MODEL, value.trim()).apply()
+        set(value) = prefs.edit().putString(MODEL, value.trim()).remove(MODEL_NAME).apply()
+
+    /**
+     * What settings shows for the speech model: its name without the "Company: " prefix
+     * ("Universal-3.6 Pro"), or the ID for one typed in by hand.
+     */
+    val modelName: String
+        get() = prefs.getString(MODEL_NAME, null)
+            ?: if (model == OpenRouterClient.DEFAULT_MODEL) DEFAULT_MODEL_NAME else model
+
+    /** Saves a speech model picked from the list, with the name to show for it. */
+    fun chooseModel(model: OpenRouterClient.SpeechModel) {
+        prefs.edit().putString(MODEL, model.id).putString(MODEL_NAME, model.name.substringAfter(": ")).apply()
+    }
 
     /** ISO-639-1 code, or null for automatic detection. */
     var language: String?
@@ -66,6 +80,13 @@ class Prefs(context: Context) {
     var keyboardMode: Boolean
         get() = prefs.getBoolean(KEYBOARD_MODE, true)
         set(value) = prefs.edit().putBoolean(KEYBOARD_MODE, value).apply()
+
+    /**
+     * HeliBoard mode counts (setup steps, settings rows) only where it's offered: see
+     * [KEYBOARD_MODE_OFFERED]. The keyboard panel itself keeps working for anyone who
+     * already switched it on; it's only left out of settings and setup.
+     */
+    val keyboardModeActive: Boolean get() = KEYBOARD_MODE_OFFERED && keyboardMode
 
     /** The guided setup has been offered once (first launch). */
     var onboarded: Boolean
@@ -244,7 +265,16 @@ class Prefs(context: Context) {
         /** The floating mic button needs Android 13+ (accessibility input channel). */
         val BUBBLE_SUPPORTED = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
 
+        /**
+         * HeliBoard features (the mic-key mode, its setup steps, "Return to keyboard") are
+         * hidden for now (1.3.0) on phones that have the mic button. Android 12 can't show
+         * the mic button, so there they stay: it's the only way to dictate. Flip to `true`
+         * to bring them back everywhere.
+         */
+        val KEYBOARD_MODE_OFFERED = !BUBBLE_SUPPORTED
+
         private const val MODEL = "model"
+        private const val MODEL_NAME = "model_name"
         private const val LANGUAGE = "language"
         private const val VOCABULARY = "vocabulary"
         private const val RETURN_TO_KEYBOARD = "return_to_keyboard"
@@ -275,6 +305,8 @@ class Prefs(context: Context) {
         private const val LAST_UPDATE_CHECK = "last_update_check"
         private const val SKIPPED_UPDATE = "skipped_update"
 
+        /** OpenRouter's name for [OpenRouterClient.DEFAULT_MODEL], without the company prefix. */
+        const val DEFAULT_MODEL_NAME = "Universal-3.6 Pro"
         /** Natural, quick to start, and widely available; changeable in settings. */
         const val DEFAULT_VOICE_MODEL = "elevenlabs/eleven-v4-turbo"
         const val DEFAULT_VOICE_MODEL_NAME = "Eleven v4 Turbo"

@@ -16,12 +16,12 @@ android {
 
     defaultConfig {
         applicationId = "com.voicetyping"
-        // Android 12+: needed for the system's dynamic (wallpaper-based) accent colours,
-        // which is how the panel matches HeliBoard's own accent.
+        // Android 12+. Originally for the system's wallpaper-based accent (to match
+        // HeliBoard); since 1.3.0 the app has its own palette, but 12 stays the floor.
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.2.3"
+        versionCode = 8
+        versionName = "1.3.0"
     }
 
     signingConfigs {

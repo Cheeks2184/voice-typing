@@ -7,14 +7,17 @@ and hear it in a natural voice from one of OpenRouter's text-to-speech models. T
 
 There are two ways to dictate, and both share the same recording, sending and retry logic:
 
-- **HeliBoard mic key.** Tap HeliBoard's mic, talk, tap **Done**. The text is typed in
-  and you're switched straight back to HeliBoard.
 - **Floating mic button.** With any keyboard (Samsung Keyboard included), a round mic
   button sits just above the keyboard while you're in a text box. Tap it, talk, tap ✓.
   This works the way Wispr Flow does on Android, through an accessibility service.
-  It needs Android 13+. On Android 12 the service component is disabled
-  (`res/values*/bools.xml`) and its settings switch is hidden, so only the mic key mode
-  is offered.
+  It needs Android 13+.
+- **HeliBoard mic key** *(hidden for now, 1.3.0)*. Tap HeliBoard's mic, talk, tap
+  **Done**. The text is typed in and you're switched straight back to HeliBoard. Its
+  settings rows and setup steps are hidden wherever the mic button works
+  (`Prefs.KEYBOARD_MODE_OFFERED`); the keyboard panel itself still works for anyone who
+  already switched it on. Android 12 can't show the mic button (its service component is
+  disabled in `res/values*/bools.xml`), so there the mic key mode is still offered. Set
+  `KEYBOARD_MODE_OFFERED = true` to bring it back everywhere.
 
 It replaces Polished Recognition for this workflow. It was built because Polished's
 model list hides OpenRouter's speech models, its buttons sit under Samsung's 3-button
@@ -180,11 +183,11 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
 2. Open **Voice typing**. On first launch a guided setup starts (`settings/SetupGuide.kt`).
    It shows one plain-language pop-up per step, and each pop-up's button opens the right
    Settings page. When you come back, the next pop-up opens automatically. Steps are
-   checked live against the system, so the **Finish setting up** card only lists what's
-   actually left:
+   checked live against the system, so the numbered steps under the header only list
+   what's actually left:
    - Microphone access.
    - OpenRouter key. Tip: make a separate key for the phone with a credit limit.
-   - *HeliBoard mic key:* turn on Voice typing in the keyboard list, and turn off other
+   - *HeliBoard mic key (Android 12 only for now):* turn on Voice typing in the keyboard list, and turn off other
      voice input apps such as Polished Recognition or Google voice typing. HeliBoard's
      mic opens the *first* voice app Android lists.
    - *Mic button:* accessibility access. If Android blocks it with "Restricted setting"
@@ -194,15 +197,42 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
      help if Android blocks it.
 3. For the mic key, make sure HeliBoard's voice input key is turned on in its settings.
 
+## Design
+
+The settings screen, pop-ups and floating bars share one look (1.3.0, "Studio"):
+
+- **Type:** Atkinson Hyperlegible Next (`res/font`, SIL Open Font License in
+  `assets/licenses`), made by the Braille Institute for legibility. Static 400/600/800
+  cuts; `ui/Fonts` hands them to code, including the overlays, whose service context
+  doesn't get the theme. Scale (sp): 32 app name, 20 headings and pop-up titles, 16–17
+  row titles, 14–15 values and body, 13 hints.
+- **Colour carries meaning:** teal (`speak`) is dictation, amber (`listen`) is Read
+  aloud, on a navy ink base (`res/values*/colors.xml`, light and dark). Recording red and
+  the brick-red problem colour stay apart from both.
+- **One bold element:** the header's waveform mark (`ui/WaveMark`: teal bars handing over
+  to amber, grown in once on first open unless animations are off), the app name, and a
+  status line saying what's left to set up or how to use what's on. Everything below is
+  quiet: flat groups, inset hairlines, no shadows.
+- **Rows** come in four shapes (helpers at the bottom of `SettingsActivity`): feature row
+  (icon tile, title, hint, switch), value row, switch row (the whole row is the switch, for
+  touch and TalkBack), action row. The column is capped at 640dp in landscape and on
+  tablets.
+- **Pop-ups** use `Theme.VoiceTyping.Dialog` (a 28dp card from `bg_dialog`), and setup
+  pop-ups make their main button a filled pill (`SetupGuide.emphasize`).
+
+Debug builds include `src/debug/.../SnapshotInit`, which draws the app's own windows to a
+PNG for emulators whose screen capture comes back black; see its KDoc. Release builds
+don't contain it.
+
 ## Settings
 
 | Setting | Default | Notes |
 |---|---|---|
-| Speech model | `assemblyai/universal-3-6-pro` | The list shows only OpenRouter's speech models (`output_modalities=transcription`); you can also type any model name. |
+| Speech model | Universal-3.6 Pro (`assemblyai/universal-3-6-pro`) | Shown by name (the company prefix dropped); a typed-in model shows its ID. The list shows only OpenRouter's speech models (`output_modalities=transcription`); you can also type any model name. |
 | Language | Automatic | Sent as an ISO-639-1 code when set. |
 | Words to recognize | none | Sent as `keyterms[]`. If a model rejects them, the request is retried once without them, and that model is remembered for the rest of the session. |
-| Return to keyboard after inserting | on | |
-| Add a space after inserted text | on | A leading space is always added when needed (smart spacing). |
+| Return to keyboard after inserting | on | HeliBoard mic key only, so shown only where that mode is offered (Android 12 for now). |
+| Add a space after your text | on | A leading space is always added when needed (smart spacing). |
 | Write numbers as digits | on | English only (language Automatic or English). Spelled-out numbers become digits after transcription; see below. |
 | Vibrate when recording starts | off | |
 | Finish when I stop talking | off | Pause length: 1.5, 2 or 3 seconds. It only arms after real speech has been heard. |
@@ -258,7 +288,9 @@ app/src/main/java/com/voicetyping/
   update/AppUpdater          GitHub release check, download, verification, PackageInstaller session
   update/UpdateResultReceiver  Installer results (confirmation screen, failures)
   update/Versions            Version comparison (pure, unit-tested)
-  settings/SettingsActivity  The app's only screen: update card, setup checklist, preferences
+  settings/SettingsActivity  The app's only screen: header + status, update banner, setup steps, Dictation, Read aloud, account
+  ui/Fonts.kt                The app typeface in its three weights (also for the overlays)
+  ui/WaveMark.kt             The header's waveform mark and its one intro animation
   settings/Prefs.kt          Preferences
   settings/SecretStore.kt    API key encrypted with an Android Keystore AES-GCM key
   util/TextSpacing.kt        Decides the exact string to insert (spacing rules)
@@ -341,5 +373,5 @@ which is encrypted on their phone, and pays for their own usage (about $0.005 a 
   installing with `adb`, an "advanced flow" in developer settings, or a free hobbyist
   developer account that allows a small number of devices. Check
   https://developer.android.com/developer-verification before relying on any of them.
-- **Requirements.** Android 12+ for the HeliBoard mic key, and Android 13+ for the floating
+- **Requirements.** Android 12+ for the HeliBoard mic key (offered only on Android 12 for now), and Android 13+ for the floating
   mic button and Read aloud.

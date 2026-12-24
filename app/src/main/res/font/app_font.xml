@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Atkinson Hyperlegible Next (SIL Open Font License, see assets/licenses), made by the
+     Braille Institute for legibility. Static 400/600/800 cuts of the variable font, so
+     every Android version picks the right weight without axis support. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android">
+    <font android:font="@font/ahn_regular" android:fontStyle="normal" android:fontWeight="400" />
+    <font android:font="@font/ahn_semibold" android:fontStyle="normal" android:fontWeight="600" />
+    <font android:font="@font/ahn_extrabold" android:fontStyle="normal" android:fontWeight="800" />
+</font-family>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A settings group: flat, no shadow; groups are told apart by the canvas around them. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:radius="16dp" />
+    <corners android:radius="20dp" />
     <solid android:color="@color/settings_card" />
 </shape>

@@ -2,7 +2,8 @@ package com.voicetyping.settings
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.graphics.Typeface
+import com.voicetyping.ui.DialogStyle
+import com.voicetyping.ui.Fonts
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.media.AudioAttributes
@@ -113,7 +114,7 @@ class VoiceLibraryDialog(
             setHintTextColor(activity.getColor(R.color.settings_text_secondary))
             background = GradientDrawable().apply {
                 cornerRadius = px(22).toFloat()
-                setColor(activity.getColor(R.color.settings_divider))
+                setColor(activity.getColor(R.color.settings_raised))
             }
             setPadding(px(18), 0, px(18), 0)
             minHeight = px(48)
@@ -174,6 +175,8 @@ class VoiceLibraryDialog(
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener { close() }
             .show()
+        // The voice picker belongs to Read aloud: amber buttons, the app's pop-up type.
+        dialog?.let { DialogStyle.style(it, listen = true) }
         // Don't open the keyboard by itself (it would cover the list), and shrink the dialog
         // rather than hide the list when it is opened.
         dialog?.window?.setSoftInputMode(
@@ -283,10 +286,10 @@ class VoiceLibraryDialog(
             val name = activity.getString(if (g == VoiceLibrary.Gender.FEMALE) R.string.voice_lib_female else R.string.voice_lib_male)
             chip.text = if (on) activity.getString(R.string.voice_lib_filter_checked, name) else name
             chip.contentDescription = activity.getString(R.string.voice_lib_only, name)
-            chip.stateDescription = activity.getString(if (on) R.string.voice_lib_filter_on else R.string.voice_lib_filter_off)
+            chip.stateDescription = activity.getString(if (on) R.string.state_on else R.string.state_off)
             chip.isSelected = on
-            chip.setTextColor(activity.getColor(if (on) R.color.on_accent else R.color.settings_text))
-            chip.typeface = Typeface.create(if (on) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+            chip.setTextColor(activity.getColor(if (on) R.color.on_listen else R.color.settings_text))
+            chip.typeface = if (on) Fonts.semibold(activity) else Fonts.regular(activity)
             chip.background = chipBackground(on)
         }
     }
@@ -325,7 +328,7 @@ class VoiceLibraryDialog(
     }
 
     private fun chipBackground(selected: Boolean) = InsetDrawable(
-        activity.getDrawable(if (selected) R.drawable.bg_pill_accent else R.drawable.bg_filter_chip),
+        activity.getDrawable(if (selected) R.drawable.bg_pill_listen else R.drawable.bg_filter_chip),
         0, px(6), 0, px(6),
     )
 
@@ -416,9 +419,9 @@ class VoiceLibraryDialog(
         )
         Row.More -> TextView(activity).apply {
             setText(R.string.voice_lib_more)
-            setTextColor(activity.getColor(R.color.accent))
+            setTextColor(activity.getColor(R.color.listen))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            typeface = Fonts.semibold(activity)
             gravity = Gravity.CENTER_VERTICAL
             minHeight = px(52)
             setPadding(px(20), 0, px(20), 0)
@@ -431,13 +434,13 @@ class VoiceLibraryDialog(
             if (row.loading) {
                 addView(ProgressBar(activity).apply {
                     isIndeterminate = true
-                    indeterminateTintList = activity.getColorStateList(R.color.accent)
+                    indeterminateTintList = activity.getColorStateList(R.color.listen)
                 }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(12) })
             }
             addView(TextView(activity).apply {
                 text = row.text
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(activity.getColor(if (row.retry) R.color.accent else R.color.settings_text_secondary))
+                setTextColor(activity.getColor(if (row.retry) R.color.listen else R.color.settings_text_secondary))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
     }
@@ -455,7 +458,7 @@ class VoiceLibraryDialog(
             // 16dp + the button's 4dp inset lines the circle up with the search box's edge.
             setPadding(px(16), px(4), px(20), px(4))
             if (selected) {
-                val accent = activity.getColor(R.color.accent)
+                val accent = activity.getColor(R.color.listen)
                 setBackgroundColor((accent and 0x00FFFFFF) or 0x24000000)
             }
             contentDescription = if (detail.isEmpty()) name else "$name, $detail"
@@ -484,7 +487,7 @@ class VoiceLibraryDialog(
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(activity).apply {
                 text = if (selected) "✓" else ""
-                setTextColor(activity.getColor(R.color.accent))
+                setTextColor(activity.getColor(R.color.listen))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 gravity = Gravity.CENTER
                 minWidth = px(24)
@@ -500,10 +503,10 @@ class VoiceLibraryDialog(
         frame.visibility = if (voice.previewUrl != null) View.VISIBLE else View.INVISIBLE
         frame.addView(ImageButton(activity).apply {
             setImageResource(if (active) R.drawable.ic_stop else R.drawable.ic_play)
-            imageTintList = activity.getColorStateList(if (active) R.color.on_accent else R.color.accent)
+            imageTintList = activity.getColorStateList(if (active) R.color.on_listen else R.color.listen)
             background = InsetDrawable(GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(activity.getColor(if (active) R.color.accent else R.color.settings_divider))
+                setColor(activity.getColor(if (active) R.color.listen else R.color.settings_raised))
             }, px(4))
             scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
             setPadding(px(15), px(15), px(15), px(15))
@@ -520,7 +523,7 @@ class VoiceLibraryDialog(
         if (loading) {
             frame.addView(ProgressBar(activity).apply {
                 isIndeterminate = true
-                indeterminateTintList = activity.getColorStateList(R.color.on_accent)
+                indeterminateTintList = activity.getColorStateList(R.color.on_listen)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, android.widget.FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
         }

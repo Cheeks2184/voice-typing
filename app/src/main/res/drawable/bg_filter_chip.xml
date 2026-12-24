@@ -2,5 +2,5 @@
 <!-- Unselected filter chip in the voice picker: a full pill (matches the selected
      bg_pill_accent), with a visible press ripple. -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33808080">
-    <item><shape android:shape="rectangle"><corners android:radius="24dp" /><solid android:color="@color/settings_divider" /></shape></item>
+    <item><shape android:shape="rectangle"><corners android:radius="24dp" /><solid android:color="@color/settings_raised" /></shape></item>
 </ripple>

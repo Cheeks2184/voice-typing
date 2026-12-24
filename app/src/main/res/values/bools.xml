@@ -4,4 +4,6 @@
          (flagInputMethodEditor / AccessibilityService.InputMethod). On Android 12 the
          service component is disabled so it never shows up in accessibility settings. -->
     <bool name="bubble_supported">false</bool>
+    <!-- Dark status/navigation icons on the light canvas; light icons in dark mode. -->
+    <bool name="light_bars">true</bool>
 </resources>

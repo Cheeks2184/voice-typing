@@ -27,6 +27,8 @@ import android.widget.TextView
 import com.voicetyping.R
 import com.voicetyping.bubble.VoiceBubbleService
 import com.voicetyping.readaloud.ReadAloudService
+import com.voicetyping.ui.DialogStyle
+import com.voicetyping.ui.Fonts
 
 /**
  * The guided setup: one plain-language pop-up per thing Android needs the person to
@@ -103,8 +105,9 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
     fun pending(): List<Step> = buildList {
         if (!micAllowed()) add(Step.MIC)
         if (!secrets.hasApiKey()) add(Step.KEY)
-        if (prefs.keyboardMode && !keyboardEnabled()) add(Step.KEYBOARD)
-        if (prefs.keyboardMode && rivalVoiceApps().isNotEmpty()) add(Step.RIVALS)
+        // HeliBoard steps only where that mode is offered (Prefs.KEYBOARD_MODE_OFFERED).
+        if (prefs.keyboardModeActive && !keyboardEnabled()) add(Step.KEYBOARD)
+        if (prefs.keyboardModeActive && rivalVoiceApps().isNotEmpty()) add(Step.RIVALS)
         if (prefs.bubbleEnabled && !accessibilityOn()) add(Step.ACCESSIBILITY)
         // Read aloud's own service, switched on by its shortcut. A shortcut still set to the
         // mic button has to move over too.
@@ -219,6 +222,7 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
                     action = R.string.open_settings,
                     footnote = if (needsOn) R.string.guide_a11y_restricted else null,
                     onFootnote = { show(Step.UNLOCK, onAction, onKey, Step.READ_SHORTCUT) },
+                    listen = true,
                 ) { onAction(step); openAccessibility(if (move) VoiceBubbleService::class.java else ReadAloudService::class.java) }
             }
         }
@@ -244,6 +248,12 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
         )
     }
 
+    /**
+     * One setup pop-up, in the app's style: an icon tile (amber for Read aloud, teal
+     * otherwise), a bold title, a short explanation, numbered steps (outlined rings: these
+     * really are a sequence), an optional tappable footnote, and Not now / the main action
+     * as a filled pill. The rounded card itself comes from the dialog theme.
+     */
     private fun dialog(
         icon: Int,
         title: Int,
@@ -252,59 +262,66 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
         action: Int,
         footnote: Int? = null,
         onFootnote: (() -> Unit)? = null,
+        listen: Boolean = false,
         onConfirm: () -> Unit,
     ) {
         val dp = activity.resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
         val textColor = activity.getColor(R.color.settings_text)
         val secondary = activity.getColor(R.color.settings_text_secondary)
+        val accent = activity.getColor(if (listen) R.color.listen else R.color.speak)
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(24), px(22), px(24), px(4))
+            setPadding(px(24), px(24), px(24), px(4))
         }
         content.addView(ImageView(activity).apply {
             setImageResource(icon)
-            imageTintList = activity.getColorStateList(R.color.accent)
+            imageTintList = android.content.res.ColorStateList.valueOf(accent)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(activity.getColor(R.color.settings_divider))
+                cornerRadius = 13 * dp
+                setColor(activity.getColor(if (listen) R.color.listen_soft else R.color.speak_soft))
             }
             setPadding(px(10), px(10), px(10), px(10))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(px(44), px(44)).apply { bottomMargin = px(14) })
+        }, LinearLayout.LayoutParams(px(44), px(44)).apply { bottomMargin = px(16) })
         content.addView(TextView(activity).apply {
             setText(title)
             setTextColor(textColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            typeface = Fonts.extrabold(activity)
+            setLineSpacing(0f, 1.1f)
+            isAccessibilityHeading = true
         })
         content.addView(TextView(activity).apply {
             text = body
             setTextColor(secondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setLineSpacing(0f, 1.15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setLineSpacing(0f, 1.25f)
             setPadding(0, px(8), 0, px(6))
         })
         steps.forEachIndexed { i, s ->
             content.addView(LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.TOP
-                setPadding(0, px(6), 0, 0)
+                setPadding(0, px(10), 0, 0)
                 addView(TextView(activity).apply {
-                    text = (i + 1).toString()
+                    text = java.text.NumberFormat.getIntegerInstance().format(i + 1)
                     gravity = Gravity.CENTER
-                    setTextColor(activity.getColor(R.color.accent))
+                    setTextColor(accent)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    typeface = Fonts.extrabold(activity)
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(activity.getColor(R.color.settings_divider))
+                        setStroke(px(2), accent)
                     }
-                }, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(12) })
+                }, LinearLayout.LayoutParams(px(24), px(24)).apply { marginEnd = px(12) })
                 addView(TextView(activity).apply {
                     text = s
                     setTextColor(textColor)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setLineSpacing(0f, 1.15f)
+                    setPadding(0, px(2), 0, 0)
                 }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             })
         }
@@ -312,20 +329,25 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
         if (footnote != null) {
             content.addView(TextView(activity).apply {
                 setText(footnote)
-                setTextColor(activity.getColor(R.color.accent))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding(0, px(16), 0, px(4))
+                setTextColor(accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Fonts.semibold(activity)
+                setPadding(0, px(14), 0, px(4))
                 isClickable = true
+                isFocusable = true
                 minHeight = px(48)
                 gravity = Gravity.CENTER_VERTICAL
                 setOnClickListener { dialogRef?.dismiss(); onFootnote?.invoke() }
             })
         }
-        dialogRef = AlertDialog.Builder(activity)
-            .setView(android.widget.ScrollView(activity).apply { addView(content) })
-            .setPositiveButton(action) { _, _ -> onConfirm() }
-            .setNegativeButton(R.string.not_now, null)
-            .show()
+        dialogRef = DialogStyle.show(
+            AlertDialog.Builder(activity)
+                .setView(android.widget.ScrollView(activity).apply { addView(content) })
+                .setPositiveButton(action) { _, _ -> onConfirm() }
+                .setNegativeButton(R.string.not_now, null),
+            primary = true,
+            listen = listen,
+        )
     }
 
     // ------------------------------------------------------------------ deep links
