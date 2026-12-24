@@ -11,12 +11,15 @@
      or content-change events are subscribed to.
    - flagRetrieveInteractiveWindows + canRetrieveWindowContent: to find the message under
      the person's finger, only after they start Read aloud, only the one they tap.
+   - flagIncludeNotImportantViews: some apps hide a message's text views from screen
+     readers and describe the row another way (Discord read out only the author and time).
+     Including them lets Read aloud reach the text itself.
    - isAccessibilityTool="false": honest labelling; Android shows its full warning.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackSpoken"
-    android:accessibilityFlags="flagRequestAccessibilityButton|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRequestAccessibilityButton|flagRetrieveInteractiveWindows|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:description="@string/read_a11y_description"
     android:isAccessibilityTool="false"

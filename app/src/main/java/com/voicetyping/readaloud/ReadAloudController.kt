@@ -168,6 +168,9 @@ class ReadAloudController(
             return
         }
         Log.i(TAG, "Found a message of ${found.text.length} chars")
+        // Its shape (classes and lengths, no text) for diagnosing apps whose messages come
+        // out wrong: adb logcat -s VoiceTypingReadAloud
+        Log.d(TAG, "Message layout:\n${found.outline}")
         overlay.flashHighlight(found.bounds.left, found.bounds.top, found.bounds.right, found.bounds.bottom)
         lastText = found.text
         player.play(found.text)

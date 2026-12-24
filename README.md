@@ -81,14 +81,41 @@ Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
 - **Finding "the message".** `readaloud/MessageFinder` follows the accessibility tree
   (what screen readers use) to the item under your finger, then widens it to its whole
   row in the app's tall scrolling list: a Discord message, a ChatGPT reply, an SMS
-  bubble. Buttons and controls (Copy, Like, reactions) and text boxes are skipped. With
-  no list around it, only the tapped item is read. Parts of a long reply that are
-  scrolled off screen are still read.
+  bubble. With no list around it, only the tapped item is read. Parts of a long reply that
+  are scrolled off screen are still read.
+- **Reading just the message.** Short control labels (Copy, Like, reaction counts) and text
+  boxes are skipped, but sentence-like text inside a "button" is read, because some apps
+  make the whole message tappable. Children of a node that has its own text are read too,
+  minus anything the parent already said. The text you tapped always counts, even inside a
+  button. Then the body is kept (`MessageFinder.bodyOf`):
+  - Timestamps go, and so do delivery statuses at the end ("Delivered", "Read 9:05").
+  - The run of header-like pieces at the start goes: names, badges, "replying to …",
+    "name, time". A piece is header-like if it has at most three words and 40 characters
+    and no sentence ending, and isn't a list item or unspaced script like Japanese.
+  - The run stops at the first piece that isn't header-like, so list items and short lines
+    after it stay.
+  - If every piece is short, only unmistakable headers go: "replying to …", "name, time",
+    and all-caps badges like "APP". A short message ("lol") is then read with its author's
+    name, rather than risk losing lines. The service also asks Android for views
+  apps hide from screen readers (`flagIncludeNotImportantViews`). 1.2.1 read only Discord's
+  header. If an app still reads wrongly, `adb logcat -s VoiceTypingReadAloud` logs the
+  message's layout: class names and text lengths, never the text.
 - **Voices.** Settings → Read aloud lists OpenRouter's speech models
   (`GET /audio/speech/models`, merged with per-character prices from
   `/models?output_modalities=speech`) and each model's voices, with speed where the model
   supports it and a **Play a sample** button. The default is `elevenlabs/eleven-v4-turbo`
   with the voice "sarah". The phone's built-in voices are never used.
+- **Voice libraries (Fish Audio).** Fish Audio's models (Drama 3, S3 Pro, S2…) have no
+  fixed voice list on OpenRouter (`voice` is free-form). Leaving it empty gives a different
+  stock voice each time. For these, **Voice** opens a picker over Fish Audio's public voice
+  library (`readaloud/VoiceLibrary`, `settings/VoiceLibraryDialog`). It shows the most used
+  voices, or search results, in the phone's language. ▶ plays the library's own preview
+  clip (free), and picking a voice saves its ID, which is sent as `voice`, plus its name
+  for display. Switching to a Fish model starts on "Sarah", the public voice from Fish's API
+  docs, instead of a random one. The listing (`GET https://api.fish.audio/model`) needs no
+  account. Only the search words, language and page number are sent there, never your key. The picker has its own
+  threads, previews stop when you leave the screen, and paging stops at the listing's
+  `accessible_upper_bound`.
 - **Playback.** `readaloud/ReadAloudPlayer` cleans the text (`SpeechText`: no markdown
   symbols, links become "link") and splits it into pieces. The first piece is short so
   speech starts quickly, and later pieces are voiced while earlier ones play. Pieces are

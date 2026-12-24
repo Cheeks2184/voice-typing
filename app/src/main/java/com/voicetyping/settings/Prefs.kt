@@ -3,6 +3,7 @@ package com.voicetyping.settings
 import android.content.Context
 import com.voicetyping.bubble.BubbleOverlay
 import com.voicetyping.net.OpenRouterClient
+import com.voicetyping.readaloud.VoiceLibrary
 import org.json.JSONArray
 
 /**
@@ -109,7 +110,19 @@ class Prefs(context: Context) {
     /** Voice ID for [voiceModel], or null for the model's own default. */
     var voice: String?
         get() = if (prefs.contains(VOICE)) prefs.getString(VOICE, null) else DEFAULT_VOICE.takeIf { voiceModel == DEFAULT_VOICE_MODEL }
-        set(value) = prefs.edit().putString(VOICE, value).apply()
+        set(value) = prefs.edit().putString(VOICE, value).remove(VOICE_NAME).apply()
+
+    /**
+     * The chosen voice's name when its ID isn't readable (library voices are 32-character
+     * IDs); null for fixed-list voices, which are named from their ID (VoiceNames).
+     */
+    val voiceName: String?
+        get() = prefs.getString(VOICE_NAME, null)
+
+    /** Saves a voice picked from a voice library, with the name to show for it. */
+    fun chooseLibraryVoice(id: String?, name: String?) {
+        prefs.edit().putString(VOICE, id).putString(VOICE_NAME, name).apply()
+    }
 
     var voiceSpeed: Double
         get() = prefs.getFloat(VOICE_SPEED, 1f).toDouble()
@@ -141,11 +154,21 @@ class Prefs(context: Context) {
 
     /** Saves a newly chosen voice model with everything reading needs to know about it. */
     fun chooseVoiceModel(model: OpenRouterClient.VoiceModel) {
-        val keepVoice = voice?.takeIf { it in model.voices }
-        prefs.edit()
+        val edit = prefs.edit()
+        if (VoiceLibrary.supports(model.id)) {
+            // Library voices work across the provider's models: keep a library voice picked
+            // for another of them, otherwise start on a real voice rather than a random one.
+            if (!VoiceLibrary.supports(voiceModel)) {
+                edit.putString(VOICE, VoiceLibrary.DEFAULT_VOICE.id).putString(VOICE_NAME, VoiceLibrary.DEFAULT_VOICE.name)
+            }
+        } else {
+            val keepVoice = voice?.takeIf { it in model.voices }
+            edit.putString(VOICE, keepVoice ?: model.voices.firstOrNull { it.equals(DEFAULT_VOICE, true) } ?: model.voices.firstOrNull())
+                .remove(VOICE_NAME)
+        }
+        edit
             .putString(VOICE_MODEL, model.id)
             .putString(VOICE_MODEL_NAME, model.name.substringAfter(": "))
-            .putString(VOICE, keepVoice ?: model.voices.firstOrNull { it.equals(DEFAULT_VOICE, true) } ?: model.voices.firstOrNull())
             .putString(VOICE_FORMATS, model.formats.joinToString(","))
             .putInt(VOICE_MAX_CHARS, model.maxChars ?: -1)
             .putFloat(VOICE_SPEED_MIN, model.speedRange?.start?.toFloat() ?: -1f)
@@ -209,6 +232,7 @@ class Prefs(context: Context) {
         private const val VOICE_MODEL = "voice_model"
         private const val VOICE = "voice"
         private const val VOICE_MODEL_NAME = "voice_model_name"
+        private const val VOICE_NAME = "voice_name"
         private const val VOICE_SPEED = "voice_speed"
         private const val VOICE_FORMATS = "voice_formats"
         private const val VOICE_MAX_CHARS = "voice_max_chars"

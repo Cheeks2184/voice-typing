@@ -36,6 +36,7 @@ import com.voicetyping.R
 import com.voicetyping.net.OpenRouterClient
 import com.voicetyping.readaloud.ReadAloudPlayer
 import com.voicetyping.readaloud.ReadAloudTileService
+import com.voicetyping.readaloud.VoiceLibrary
 import com.voicetyping.readaloud.VoiceNames
 import com.voicetyping.update.AppUpdater
 import com.voicetyping.update.Versions
@@ -87,6 +88,8 @@ class SettingsActivity : Activity() {
     private lateinit var tileRow: View
     /** "Finish setting up Read aloud": shown while it's on but can't be started yet. */
     private lateinit var readSetupRow: View
+    /** The open "Choose a voice" library picker, so leaving the screen can stop its previews. */
+    private var voiceDialog: VoiceLibraryDialog? = null
     /** The voice catalog, kept after the first load so the voice list opens instantly. */
     private var voiceModels: List<OpenRouterClient.VoiceModel>? = null
     private var samplePlayer: ReadAloudPlayer? = null
@@ -177,9 +180,12 @@ class SettingsActivity : Activity() {
     override fun onPause() {
         super.onPause()
         samplePlayer?.stop()
+        voiceDialog?.stopPreview()
     }
 
     override fun onDestroy() {
+        voiceDialog?.dismiss()
+        voiceDialog = null
         samplePlayer?.release()
         io.shutdownNow()
         super.onDestroy()
@@ -640,7 +646,9 @@ class SettingsActivity : Activity() {
         readAloudDetails.forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
         readSetupRow.visibility = if (on && readAloudSetupStep() != null) View.VISIBLE else View.GONE
         voiceModelValue.text = prefs.voiceModelName
-        voiceValue.text = prefs.voice?.let { VoiceNames.displayName(it) } ?: getString(R.string.voice_default)
+        voiceValue.text = prefs.voiceName
+            ?: prefs.voice?.let { VoiceNames.displayName(it) }
+            ?: getString(if (VoiceLibrary.supports(prefs.voiceModel)) R.string.voice_lib_any else R.string.voice_default)
         val range = prefs.voiceSpeedRange
         speedRow.visibility = if (on && range != null) View.VISIBLE else View.GONE
         speedValue.text = getString(R.string.speed_value, speedLabel(prefs.effectiveVoiceSpeed ?: 1.0))
@@ -696,7 +704,21 @@ class SettingsActivity : Activity() {
             .show()
     }
 
-    private fun pickVoice() = withVoiceModels(voiceValue) { models ->
+    private fun pickVoice() {
+        // Models without a fixed voice list (Fish Audio): browse their voice library instead.
+        if (VoiceLibrary.supports(prefs.voiceModel)) {
+            samplePlayer?.stop() // so the sample and a preview don't talk over each other
+            voiceDialog = VoiceLibraryDialog(this, prefs.voice) { voice ->
+                prefs.chooseLibraryVoice(voice?.id, voice?.name)
+                refreshReadAloud()
+                toggleSample() // hear it in the chosen model straight away
+            }.also { it.show() }
+            return
+        }
+        pickListedVoice()
+    }
+
+    private fun pickListedVoice() = withVoiceModels(voiceValue) { models ->
         val voices = models?.firstOrNull { it.id == prefs.voiceModel }?.voices
         if (voices.isNullOrEmpty()) {
             // This model has a single built-in voice (or the list couldn't load).

@@ -44,7 +44,7 @@ class MessageFinderTest {
     // --- chat rows ----------------------------------------------------------------------
 
     @Test
-    fun `tapping a chat message returns the whole row without the Copy button`() {
+    fun `tapping a chat message reads its body without the author or the Copy button`() {
         val rowBox = Box(0, 100, 1000, 300)
         val root = screen(
             Box(0, 0, 1000, 2000),
@@ -61,7 +61,8 @@ class MessageFinderTest {
 
         val found = requireNotNull(MessageFinder.find(root, 100, 200)) { "expected a message" }
 
-        assertEquals("Alice\nHey, are you free later?", found.text)
+        // The author's name is header, not message: a reply's own speaker button skips it too.
+        assertEquals("Hey, are you free later?", found.text)
         assertEquals(rowBox, found.bounds)
     }
 
@@ -302,6 +303,179 @@ class MessageFinderTest {
         val found = requireNotNull(MessageFinder.find(root, 20, 20)) { "expected a message" }
 
         assertEquals("Yes\nNo\nYes", found.text)
+    }
+
+    // --- forgiving collection (layouts seen in Discord and similar apps) --------------------
+
+    @Test
+    fun `message text inside a node labelled as a button is still read`() {
+        // A tappable message: Android reports its container as a Button.
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                row(
+                    Box(0, 0, 1000, 300),
+                    text(Box(100, 10, 400, 50), "Kiyori"),
+                    text(Box(420, 10, 500, 50), "APP"),
+                    text(Box(520, 10, 700, 50), "12:01 AM"),
+                    FakeNode(
+                        Box(100, 60, 990, 200), className = buttonClass,
+                        children = listOf(text(Box(100, 60, 990, 200), "Going to bed looking like a freshly glazed Krispy Kreme.")),
+                    ),
+                    // A reaction pill: a button with a count, never read.
+                    FakeNode(Box(100, 210, 200, 260), className = buttonClass, children = listOf(text(Box(140, 210, 200, 260), "3"))),
+                ),
+            ),
+        )
+
+        val found = requireNotNull(MessageFinder.find(root, 300, 120))
+
+        assertEquals("Going to bed looking like a freshly glazed Krispy Kreme.", found.text)
+    }
+
+    @Test
+    fun `text below a node with its own header text is read`() {
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                FakeNode(
+                    Box(0, 0, 1000, 300), text = "Kiyori, 12:01 AM, replying to Skeehc",
+                    children = listOf(text(Box(100, 60, 990, 200), "Going to bed now, see you all tomorrow.")),
+                ),
+            ),
+        )
+
+        val found = requireNotNull(MessageFinder.find(root, 300, 120))
+
+        assertEquals("Going to bed now, see you all tomorrow.", found.text)
+    }
+
+    @Test
+    fun `a child that repeats its parent's text is read once`() {
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                FakeNode(
+                    Box(0, 0, 1000, 300), text = "See you at the library on the second floor.",
+                    children = listOf(text(Box(100, 60, 990, 200), "See you at the library")),
+                ),
+            ),
+        )
+
+        assertEquals("See you at the library on the second floor.", requireNotNull(MessageFinder.find(root, 300, 120)).text)
+    }
+
+    @Test
+    fun `a short message keeps its author but drops the time and badge`() {
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                row(
+                    Box(0, 0, 1000, 300),
+                    text(Box(100, 10, 400, 50), "Maya"),
+                    text(Box(420, 10, 500, 50), "BOT"),
+                    text(Box(520, 10, 700, 50), "Today at 3:41 PM"),
+                    text(Box(100, 60, 990, 200), "lol"),
+                ),
+            ),
+        )
+
+        // Every piece is short, so the name can't be told apart from the text: it stays.
+        assertEquals("Maya\nlol", requireNotNull(MessageFinder.find(root, 300, 120)).text)
+    }
+
+    @Test
+    fun `list items after the first sentence are kept`() {
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                row(
+                    Box(0, 0, 1000, 400),
+                    text(Box(100, 10, 990, 50), "Here is what you need:"),
+                    text(Box(100, 60, 990, 100), "Eggs"),
+                    text(Box(100, 110, 990, 150), "Milk"),
+                ),
+            ),
+        )
+
+        assertEquals("Here is what you need:\nEggs\nMilk", requireNotNull(MessageFinder.find(root, 300, 80)).text)
+    }
+
+    @Test
+    fun `a short tappable message inside a button is read when tapped`() {
+        val root = screen(
+            Box(0, 0, 1000, 2000),
+            chatList(
+                Box(0, 0, 1000, 2000),
+                row(
+                    Box(0, 0, 1000, 300),
+                    text(Box(100, 10, 400, 50), "Kiyori"),
+                    FakeNode(
+                        Box(100, 60, 990, 200), className = buttonClass,
+                        children = listOf(text(Box(100, 60, 400, 120), "lol")),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals("Kiyori\nlol", requireNotNull(MessageFinder.find(root, 200, 90)).text)
+    }
+
+    @Test
+    fun `body trimming keeps list-first replies and sentences with times`() {
+        assertEquals(
+            listOf("1. Eat well", "2. Sleep more", "3. Exercise daily", "Let me know if you want more."),
+            MessageFinder.bodyOf(listOf("1. Eat well", "2. Sleep more", "3. Exercise daily", "Let me know if you want more.")),
+        )
+        assertEquals(
+            listOf("Meeting at 3:30 PM.", "Please bring the slides."),
+            MessageFinder.bodyOf(listOf("Kiyori", "Meeting at 3:30 PM.", "Please bring the slides.")),
+        )
+    }
+
+    @Test
+    fun `body trimming drops reply headers, timestamps and statuses`() {
+        assertEquals(
+            listOf("lol that was so funny"),
+            MessageFinder.bodyOf(listOf("Kiyori replied to Skeehc", "lol that was so funny")),
+        )
+        assertEquals(
+            listOf("Going to bed now, see you all tomorrow."),
+            MessageFinder.bodyOf(listOf("Kiyori, 12:01 AM", "Going to bed now, see you all tomorrow.", "edited 12:03 AM", "Delivered")),
+        )
+        assertEquals(listOf("Maya", "Thanks 🙏"), MessageFinder.bodyOf(listOf("Maya", "APP", "Today, 3:41 PM", "Thanks 🙏")))
+    }
+
+    @Test
+    fun `Japanese text counts as a sentence`() {
+        assert(MessageFinder.isProse("今日は本当にありがとうございました。"))
+        assertEquals(
+            listOf("今日は本当にありがとうございました"),
+            MessageFinder.bodyOf(listOf("ゆき", "今日は本当にありがとうございました")),
+        )
+    }
+
+    @Test
+    fun `sentence detection`() {
+        assert(MessageFinder.isProse("Going to bed looking like a donut"))
+        assert(MessageFinder.isProse("Sounds good."))
+        assert(MessageFinder.isProse("See you then! 😊"))
+        assert(!MessageFinder.isProse("@Skeehc (Nega Cheeks)"))
+        assert(!MessageFinder.isProse("APP"))
+        assert(!MessageFinder.isProse("Done."))
+    }
+
+    @Test
+    fun `the layout outline never contains text`() {
+        val node = row(Box(0, 0, 10, 10), text(Box(0, 0, 10, 10), "secret words here"))
+        val outline = MessageFinder.outline(node)
+        assert("secret" !in outline) { outline }
+        assert("text=17" in outline) { outline }
     }
 
     // --- bounds and length limits ---------------------------------------------------------

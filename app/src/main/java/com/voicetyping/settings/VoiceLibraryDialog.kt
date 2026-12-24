@@ -1,0 +1,439 @@
+package com.voicetyping.settings
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.Log
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.BaseAdapter
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.TextView
+import com.voicetyping.R
+import com.voicetyping.readaloud.VoiceLibrary
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * "Choose a voice" for voice models that take any voice from a library (Fish Audio),
+ * instead of a fixed list.
+ *
+ * A search box over the library (the most used voices when empty), one row per voice with
+ * its name and a short description, a ▶ button that plays the library's own preview clip
+ * (free, nothing is sent to OpenRouter), and "Show more" for the next page. Tapping a row
+ * picks that voice; [onChosen] then saves it and plays a sample in the chosen model, the
+ * same as the fixed-list picker. "Any voice" keeps the provider's default (a different
+ * voice each time).
+ *
+ * Searches run on the dialog's own threads (never queued behind an update download, and a
+ * slow old search can't hold up a new one); results from an older search are ignored.
+ * Previews stop when the dialog closes or the screen is left ([stopPreview], called from
+ * SettingsActivity.onPause).
+ */
+class VoiceLibraryDialog(
+    private val activity: Activity,
+    private val currentVoiceId: String?,
+    /** The picked voice, or null for "Any voice". */
+    private val onChosen: (VoiceLibrary.Voice?) -> Unit,
+) {
+    private sealed class Row {
+        object AnyVoice : Row()
+        data class Voice(val voice: VoiceLibrary.Voice) : Row()
+        object More : Row()
+        data class Status(val text: String, val loading: Boolean, val retry: Boolean) : Row()
+    }
+
+    private val library = VoiceLibrary()
+    private val io = Executors.newCachedThreadPool { Thread(it, "voice-library") }
+    private val main = Handler(Looper.getMainLooper())
+    private val dp = activity.resources.displayMetrics.density
+    private fun px(v: Int) = (v * dp).toInt()
+    private val language = Locale.getDefault().language.takeIf { it.length == 2 }
+
+    private val rows = mutableListOf<Row>()
+    private var query = ""
+    private var page = 1
+    /** Bumped by every new search, so late answers to an old one are dropped. */
+    @Volatile private var generation = 0
+    /** Fish Audio's listing only reaches this far (it reports the bound with each page). */
+    private var reachable = Int.MAX_VALUE
+    private var dialog: AlertDialog? = null
+    private lateinit var caption: TextView
+    private lateinit var list: ListView
+
+    private var preview: MediaPlayer? = null
+    private var previewingId: String? = null
+    /** The preview clip is still downloading: its button shows a spinner. */
+    private var previewLoading = false
+    private val previewTimeout = Runnable { stopPreview() }
+
+    private val adapter = object : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(position: Int) = rows[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getViewTypeCount() = 1
+        override fun isEnabled(position: Int) = rows[position] !is Row.Status || (rows[position] as Row.Status).retry
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View = rowView(rows[position])
+    }
+
+    private val debounce = Runnable { load(reset = true) }
+
+    fun show() {
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, px(4), 0, 0)
+        }
+        val search = EditText(activity).apply {
+            hint = activity.getString(R.string.voice_lib_search_hint)
+            setSingleLine()
+            // No full-screen typing box in landscape: the results must stay visible.
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(activity.getColor(R.color.settings_text))
+            setHintTextColor(activity.getColor(R.color.settings_text_secondary))
+            background = GradientDrawable().apply {
+                cornerRadius = px(22).toFloat()
+                setColor(activity.getColor(R.color.settings_divider))
+            }
+            setPadding(px(18), 0, px(18), 0)
+            minHeight = px(48)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) {
+                    query = s?.toString().orEmpty()
+                    // Search once typing pauses, not on every letter.
+                    main.removeCallbacks(debounce)
+                    main.postDelayed(debounce, SEARCH_DELAY_MS)
+                }
+            })
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEARCH) {
+                    main.removeCallbacks(debounce)
+                    load(reset = true)
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        content.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = px(20); marginEnd = px(20)
+        })
+        caption = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(activity.getColor(R.color.settings_text_secondary))
+            setPadding(px(20), px(14), px(20), px(4))
+        }
+        content.addView(caption)
+        list = ListView(activity).apply {
+            this.adapter = this@VoiceLibraryDialog.adapter
+            divider = null
+            setOnItemClickListener { _, _, position, _ ->
+                when (val row = rows[position]) {
+                    Row.AnyVoice -> choose(null)
+                    is Row.Voice -> choose(row.voice)
+                    Row.More -> load(reset = false)
+                    is Row.Status -> if (row.retry) load(reset = rows.none { it is Row.Voice })
+                }
+            }
+        }
+        // A fixed size, so the dialog doesn't jump around as results arrive: a share of the
+        // screen that leaves room for the title, search box and buttons even in landscape.
+        val screenHeight = activity.resources.displayMetrics.heightPixels
+        val listHeight = (screenHeight * 0.42f).toInt().coerceIn(px(140), px(360))
+        content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight))
+
+        dialog = AlertDialog.Builder(activity)
+            .setTitle(R.string.voice_lib_title)
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { close() }
+            .show()
+        // Don't open the keyboard by itself (it would cover the list), and shrink the dialog
+        // rather than hide the list when it is opened.
+        dialog?.window?.setSoftInputMode(
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
+        load(reset = true)
+    }
+
+    /** Closes it (the settings screen is going away). */
+    fun dismiss() {
+        dialog?.dismiss()
+    }
+
+    // ------------------------------------------------------------------ loading
+
+    private fun load(reset: Boolean) {
+        if (dialog?.isShowing != true || activity.isDestroyed) return
+        val gen = if (reset) ++generation else generation
+        if (reset) {
+            page = 1
+            reachable = Int.MAX_VALUE
+        } else {
+            page++
+        }
+        val q = query.trim()
+        val requestedPage = page
+        caption.setText(if (q.isEmpty()) R.string.voice_lib_popular else R.string.voice_lib_results)
+        // Keep what's shown while the next page loads; replace it for a new search.
+        if (reset) rows.clear() else rows.remove(Row.More)
+        rows.removeAll { it is Row.Status }
+        rows += Row.Status(activity.getString(R.string.voice_lib_loading), loading = true, retry = false)
+        adapter.notifyDataSetChanged()
+        if (reset) list.setSelection(0)
+        val task = Runnable {
+            if (gen != generation) return@Runnable // a newer search started before this one ran
+            val result = library.search(q, requestedPage, language)
+            main.post {
+                if (gen != generation || dialog?.isShowing != true) return@post
+                rows.removeAll { it is Row.Status }
+                when {
+                    result == null -> {
+                        if (!reset) page-- // so "Try again" asks for the same page
+                        // "Any voice" needs no library, so it's always on offer.
+                        if (reset && q.isEmpty()) rows += Row.AnyVoice
+                        rows += Row.Status(activity.getString(R.string.voice_lib_failed), loading = false, retry = true)
+                    }
+                    else -> {
+                        if (reset && q.isEmpty()) rows += Row.AnyVoice
+                        result.reachable?.let { reachable = it }
+                        val known = rows.filterIsInstance<Row.Voice>().map { it.voice.id }.toSet()
+                        val fresh = result.voices.filter { it.id !in known }
+                        rows += fresh.map { Row.Voice(it) }
+                        // Fish Audio keeps saying "more" past what it will actually return.
+                        val more = result.hasMore && fresh.isNotEmpty() && requestedPage * VoiceLibrary.PAGE_SIZE < reachable
+                        when {
+                            rows.none { it is Row.Voice } && q.isNotEmpty() ->
+                                rows += Row.Status(activity.getString(R.string.voice_lib_empty), loading = false, retry = false)
+                            more -> rows += Row.More
+                        }
+                    }
+                }
+                adapter.notifyDataSetChanged()
+            }
+        }
+        try {
+            io.execute(task)
+        } catch (_: RejectedExecutionException) {
+            // Closing: nothing to show it in.
+        }
+    }
+
+    private fun choose(voice: VoiceLibrary.Voice?) {
+        dialog?.dismiss()
+        onChosen(voice)
+    }
+
+    private fun close() {
+        generation++
+        main.removeCallbacks(debounce)
+        stopPreview()
+        io.shutdownNow()
+    }
+
+    // ------------------------------------------------------------------ previews
+
+    private fun togglePreview(voice: VoiceLibrary.Voice) {
+        val wasThis = previewingId == voice.id
+        stopPreview()
+        if (wasThis) return
+        val url = voice.previewUrl ?: return
+        previewingId = voice.id
+        previewLoading = true
+        adapter.notifyDataSetChanged()
+        // A clip that won't arrive shouldn't leave a spinner forever.
+        main.postDelayed(previewTimeout, PREVIEW_TIMEOUT_MS)
+        preview = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            setOnPreparedListener {
+                main.removeCallbacks(previewTimeout)
+                previewLoading = false
+                adapter.notifyDataSetChanged()
+                it.start()
+            }
+            setOnCompletionListener { stopPreview() }
+            setOnErrorListener { _, what, extra ->
+                Log.w(TAG, "Preview failed $what/$extra")
+                stopPreview()
+                true
+            }
+            try {
+                setDataSource(url)
+                prepareAsync() // streams; the clip starts as soon as enough has arrived
+            } catch (e: Exception) {
+                Log.w(TAG, "Preview failed", e)
+                main.post { stopPreview() }
+            }
+        }
+    }
+
+    /** Stops a preview clip, if one is playing or loading. */
+    fun stopPreview() {
+        main.removeCallbacks(previewTimeout)
+        preview?.release()
+        preview = null
+        previewLoading = false
+        if (previewingId != null) {
+            previewingId = null
+            adapter.notifyDataSetChanged()
+        }
+    }
+
+    // ------------------------------------------------------------------ rows
+
+    private fun rowView(row: Row): View = when (row) {
+        Row.AnyVoice -> voiceRow(
+            name = activity.getString(R.string.voice_lib_any),
+            detail = activity.getString(R.string.voice_lib_any_hint),
+            selected = currentVoiceId == null,
+            voice = null,
+        )
+        is Row.Voice -> voiceRow(
+            name = row.voice.name,
+            detail = VoiceLibrary.describe(row.voice) { code -> Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault()).ifEmpty { code } },
+            selected = row.voice.id == currentVoiceId,
+            voice = row.voice,
+        )
+        Row.More -> TextView(activity).apply {
+            setText(R.string.voice_lib_more)
+            setTextColor(activity.getColor(R.color.accent))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = px(52)
+            setPadding(px(20), 0, px(20), 0)
+        }
+        is Row.Status -> LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(56)
+            setPadding(px(20), px(8), px(20), px(8))
+            if (row.loading) {
+                addView(ProgressBar(activity).apply {
+                    isIndeterminate = true
+                    indeterminateTintList = activity.getColorStateList(R.color.accent)
+                }, LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(12) })
+            }
+            addView(TextView(activity).apply {
+                text = row.text
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(activity.getColor(if (row.retry) R.color.accent else R.color.settings_text_secondary))
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+    }
+
+    /**
+     * Preview button (or a blank of the same size), name over description, and a check
+     * when chosen. Screen readers get the row as one item ("Sarah, Female · Young…,
+     * chosen") plus the separately labelled preview button.
+     */
+    private fun voiceRow(name: String, detail: String, selected: Boolean, voice: VoiceLibrary.Voice?): View =
+        LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = px(60)
+            // 16dp + the button's 4dp inset lines the circle up with the search box's edge.
+            setPadding(px(16), px(4), px(20), px(4))
+            if (selected) {
+                val accent = activity.getColor(R.color.accent)
+                setBackgroundColor((accent and 0x00FFFFFF) or 0x24000000)
+            }
+            contentDescription = if (detail.isEmpty()) name else "$name, $detail"
+            if (selected) stateDescription = activity.getString(R.string.voice_lib_selected)
+            addView(previewButton(name, voice), LinearLayout.LayoutParams(px(48), px(48)).apply { marginEnd = px(8) })
+            addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                addView(TextView(activity).apply {
+                    text = name
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setTextColor(activity.getColor(R.color.settings_text))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                if (detail.isNotEmpty()) {
+                    addView(TextView(activity).apply {
+                        text = detail
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                        setTextColor(activity.getColor(R.color.settings_text_secondary))
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setPadding(0, px(2), 0, 0)
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(activity).apply {
+                text = if (selected) "✓" else ""
+                setTextColor(activity.getColor(R.color.accent))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                gravity = Gravity.CENTER
+                minWidth = px(24)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) })
+        }
+
+    /** ▶ / ■ in a 40dp circle (48dp to touch), with a spinner while the clip downloads. */
+    private fun previewButton(name: String, voice: VoiceLibrary.Voice?): View {
+        val active = voice != null && voice.id == previewingId
+        val loading = active && previewLoading
+        val frame = android.widget.FrameLayout(activity)
+        frame.visibility = if (voice?.previewUrl != null) View.VISIBLE else View.INVISIBLE
+        frame.addView(ImageButton(activity).apply {
+            setImageResource(if (active) R.drawable.ic_stop else R.drawable.ic_play)
+            imageTintList = activity.getColorStateList(if (active) R.color.on_accent else R.color.accent)
+            background = InsetDrawable(GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(activity.getColor(if (active) R.color.accent else R.color.settings_divider))
+            }, px(4))
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(px(15), px(15), px(15), px(15))
+            imageAlpha = if (loading) 0 else 255
+            contentDescription = when {
+                loading -> activity.getString(R.string.voice_lib_loading_preview)
+                active -> activity.getString(R.string.voice_lib_stop_preview)
+                else -> activity.getString(R.string.voice_lib_preview, name)
+            }
+            // Not focusable, so the ListView row itself stays tappable around it.
+            isFocusable = false
+            if (voice != null) setOnClickListener { togglePreview(voice) }
+        }, android.widget.FrameLayout.LayoutParams(px(48), px(48)))
+        if (loading) {
+            frame.addView(ProgressBar(activity).apply {
+                isIndeterminate = true
+                indeterminateTintList = activity.getColorStateList(R.color.on_accent)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, android.widget.FrameLayout.LayoutParams(px(22), px(22), Gravity.CENTER))
+        }
+        return frame
+    }
+
+    private companion object {
+        const val TAG = "VoiceTypingVoices"
+        const val SEARCH_DELAY_MS = 450L
+        const val PREVIEW_TIMEOUT_MS = 12_000L
+    }
+}
