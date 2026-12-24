@@ -131,4 +131,26 @@ class TextSpacingTest {
     fun `trimming happens before the punctuation check`() {
         assertEquals(",hi", TextSpacing.compose("word", "  ,hi", trailingSpace = false))
     }
+
+    // --- composeAtCursor: only the cursor position is known --------------------------------
+
+    @Test
+    fun `cursor at start of field gets no leading space`() {
+        assertEquals("hello ", TextSpacing.composeAtCursor(true, "hello", trailingSpace = true))
+    }
+
+    @Test
+    fun `cursor after existing text gets a leading space`() {
+        assertEquals(" hello", TextSpacing.composeAtCursor(false, "hello", trailingSpace = false))
+    }
+
+    @Test
+    fun `cursor after existing text still attaches leading punctuation`() {
+        assertEquals(", and then", TextSpacing.composeAtCursor(false, ", and then", trailingSpace = false))
+    }
+
+    @Test
+    fun `unknown cursor position gets no leading space`() {
+        assertEquals("hello", TextSpacing.composeAtCursor(null, "hello", trailingSpace = false))
+    }
 }

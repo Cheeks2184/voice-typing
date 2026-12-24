@@ -41,7 +41,7 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
      * from Accessibility settings without the switch on, because Android blocked it with
      * "Restricted setting" (see [mayBeRestricted]).
      */
-    enum class Step { MIC, KEY, KEYBOARD, RIVALS, ACCESSIBILITY, UNLOCK }
+    enum class Step { MIC, KEY, KEYBOARD, RIVALS, ACCESSIBILITY, UNLOCK, READ_SHORTCUT }
 
     // ------------------------------------------------------------------ live checks
 
@@ -93,15 +93,28 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
         if (!secrets.hasApiKey()) add(Step.KEY)
         if (prefs.keyboardMode && !keyboardEnabled()) add(Step.KEYBOARD)
         if (prefs.keyboardMode && rivalVoiceApps().isNotEmpty()) add(Step.RIVALS)
-        if (prefs.bubbleEnabled && !accessibilityOn()) add(Step.ACCESSIBILITY)
+        // Both the mic button and Read aloud run in the accessibility service.
+        if ((prefs.bubbleEnabled || prefs.readAloudEnabled) && !accessibilityOn()) add(Step.ACCESSIBILITY)
+        // Read aloud needs a way to start it: the accessibility button or the tile.
+        if (prefs.readAloudEnabled && accessibilityOn() && !readAloudStartable()) add(Step.READ_SHORTCUT)
     }
+
+    /** Read aloud has a way to be started: its accessibility shortcut, or the tile. */
+    fun readAloudStartable(): Boolean =
+        prefs.tileAdded || (shortcutAssigned(activity) ?: prefs.a11yButtonReady)
+
+    /** Only Read aloud (not the mic button) needs accessibility: word the step for it. */
+    private val accessibilityForReadingOnly get() = prefs.readAloudEnabled && !prefs.bubbleEnabled
 
     fun rowLabel(step: Step): String = when (step) {
         Step.MIC -> activity.getString(R.string.setup_mic_row)
         Step.KEY -> activity.getString(R.string.setup_key_row)
         Step.KEYBOARD -> activity.getString(R.string.setup_enable_row)
         Step.RIVALS -> activity.getString(R.string.setup_rivals_row, rivalVoiceApps().joinToString(", "))
-        Step.ACCESSIBILITY, Step.UNLOCK -> activity.getString(R.string.setup_a11y_row)
+        Step.ACCESSIBILITY, Step.UNLOCK -> activity.getString(
+            if (accessibilityForReadingOnly) R.string.setup_a11y_read_row else R.string.setup_a11y_row
+        )
+        Step.READ_SHORTCUT -> activity.getString(R.string.setup_read_row)
     }
 
     // ------------------------------------------------------------------ pop-ups
@@ -111,7 +124,7 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
      * the caller uses it to remember which step is in progress (so the guide can carry on
      * by itself when they come back from Settings).
      */
-    fun show(step: Step, onAction: (Step) -> Unit, onKey: () -> Unit) {
+    fun show(step: Step, onAction: (Step) -> Unit, onKey: () -> Unit, onAddTile: () -> Unit = {}) {
         when (step) {
             Step.MIC -> dialog(
                 icon = R.drawable.ic_mic,
@@ -157,15 +170,17 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
             Step.ACCESSIBILITY -> dialog(
                 icon = R.drawable.ic_accessibility,
                 title = R.string.guide_a11y_title,
-                body = activity.getString(R.string.guide_a11y_body),
-                steps = listOf(
+                body = activity.getString(if (accessibilityForReadingOnly) R.string.guide_a11y_body_read else R.string.guide_a11y_body),
+                // With Read aloud on, its shortcut lives on the same page: one trip, not two.
+                steps = listOfNotNull(
                     activity.getString(R.string.guide_a11y_step1),
                     activity.getString(R.string.guide_a11y_step2),
+                    activity.getString(R.string.guide_a11y_step_shortcut).takeIf { prefs.readAloudEnabled },
                     activity.getString(R.string.guide_back_step),
                 ),
                 action = R.string.open_settings,
                 footnote = R.string.guide_a11y_restricted,
-                onFootnote = { show(Step.UNLOCK, onAction, onKey) },
+                onFootnote = { show(Step.UNLOCK, onAction, onKey, onAddTile) },
             ) { onAction(step); openAccessibility() }
             // Android only adds "Allow restricted settings" to the ⋮ menu after the switch
             // has been blocked once, so the footnote offers a way back to try that first.
@@ -182,7 +197,40 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
                 footnote = R.string.guide_unlock_missing,
                 onFootnote = { onAction(Step.ACCESSIBILITY); openAccessibility() },
             ) { onAction(step); openAppInfo() }
+            Step.READ_SHORTCUT -> dialog(
+                icon = R.drawable.ic_speaker,
+                title = R.string.guide_read_title,
+                body = activity.getString(R.string.guide_read_body),
+                steps = listOf(
+                    activity.getString(R.string.guide_read_step1),
+                    activity.getString(R.string.guide_read_step2),
+                    activity.getString(R.string.guide_back_step),
+                ),
+                action = R.string.open_settings,
+                footnote = R.string.guide_read_tile,
+                onFootnote = onAddTile,
+            ) { onAction(step); openAccessibility() }
         }
+    }
+
+    /**
+     * Asks for "Install unknown apps" before the first in-app update. [onOpen] runs as the
+     * Settings page opens, so the caller can carry on with the update when the person returns.
+     */
+    fun showInstallPermission(onOpen: () -> Unit) = dialog(
+        icon = R.drawable.ic_download,
+        title = R.string.guide_install_title,
+        body = activity.getString(R.string.guide_install_body),
+        steps = listOf(
+            activity.getString(R.string.guide_install_step1),
+            activity.getString(R.string.guide_install_step2),
+        ),
+        action = R.string.open_settings,
+    ) {
+        onOpen()
+        activity.startActivity(
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName))
+        )
     }
 
     private fun dialog(
@@ -257,6 +305,8 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding(0, px(16), 0, px(4))
                 isClickable = true
+                minHeight = px(48)
+                gravity = Gravity.CENTER_VERTICAL
                 setOnClickListener { dialogRef?.dismiss(); onFootnote?.invoke() }
             })
         }
@@ -295,6 +345,36 @@ class SetupGuide(private val activity: Activity, private val prefs: Prefs, priva
     companion object {
         /** AppOpsManager.OPSTR_ACCESS_RESTRICTED_SETTINGS (hidden in the SDK, present since Android 13). */
         private const val OP_RESTRICTED_SETTINGS = "android:access_restricted_settings"
+
+        /**
+         * Whether Voice typing is assigned to an accessibility shortcut (the on-screen button,
+         * the gesture, the volume-key shortcut or the quick settings shortcut), read from
+         * Android's own settings. Null when Android won't let this app read them; callers
+         * then fall back to what the service reported.
+         */
+        fun shortcutAssigned(context: Context): Boolean? {
+            val ours = ComponentName(context, VoiceBubbleService::class.java)
+            val names = setOf(ours.flattenToString(), ours.flattenToShortString())
+            var readable = false
+            for (key in SHORTCUT_KEYS) {
+                val value = try {
+                    Settings.Secure.getString(context.contentResolver, key)
+                } catch (_: Exception) {
+                    continue
+                }
+                readable = true
+                if (value != null && value.split(':').any { it in names }) return true
+            }
+            return if (readable) false else null
+        }
+
+        /** Settings.Secure keys listing shortcut targets (hidden in the SDK, stable since Android 12). */
+        private val SHORTCUT_KEYS = listOf(
+            "accessibility_button_targets",
+            "accessibility_gesture_targets",
+            "accessibility_shortcut_target_service",
+            "accessibility_qs_targets",
+        )
 
         fun isAccessibilityOn(context: Context): Boolean {
             val ours = ComponentName(context, VoiceBubbleService::class.java)

@@ -44,8 +44,33 @@ class DictationController(
     interface Target {
         /** True while the person is still in the field this dictation was started for. */
         fun isCurrent(): Boolean
-        /** Inserts at the cursor. Returns false if this app wouldn't accept it. */
-        fun insert(text: String): Boolean
+        /**
+         * Inserts at the cursor and reports what actually happened. Implementations must
+         * never claim [Insertion.INSERTED] on faith: some apps (Discord, messaging apps)
+         * stop answering on their text connection after a while, and anything sent down a
+         * dead connection is silently dropped. See [Insertion].
+         */
+        fun insert(text: String): Insertion
+    }
+
+    /** The outcome of [Target.insert]. */
+    enum class Insertion {
+        /** The text is in the field (read back, or accepted by a channel that reports success). */
+        INSERTED,
+        /** Sent, but the app gave no way to check it arrived: the person is asked to look. */
+        UNCONFIRMED,
+        /** The app ignored or rejected it: offered as "Copy text". */
+        REFUSED,
+    }
+
+    /** Why finished text is being held instead of inserted. */
+    enum class UnsentReason {
+        /** The person moved to another field or app before the text came back. */
+        FIELD_CHANGED,
+        /** The app ignored or rejected the text. */
+        REFUSED,
+        /** The text was sent but the app couldn't confirm it arrived. */
+        UNCONFIRMED,
     }
 
     interface Ui {
@@ -60,8 +85,8 @@ class DictationController(
         data class Working(val recordedMs: Long) : State
         /** Audio kept after a failure, or after leaving mid-recording ([interrupted]). */
         data class Held(val recordedMs: Long, val problem: Problem?, val interrupted: Boolean) : State
-        /** Finished text that wasn't inserted: the field changed, or the app refused it. */
-        data class Unsent(val text: String, val refused: Boolean) : State
+        /** Finished text that wasn't (or may not have been) inserted; see [UnsentReason]. */
+        data class Unsent(val text: String, val reason: UnsentReason) : State
         data object Inserted : State
         data class Setup(val needsKey: Boolean) : State
         data object MicBusy : State
@@ -204,10 +229,14 @@ class DictationController(
 
     private fun deliver(text: String) {
         val t = target
-        state = when {
-            t == null || !t.isCurrent() -> State.Unsent(text, refused = false)
-            t.insert(text) -> State.Inserted
-            else -> State.Unsent(text, refused = true)
+        state = if (t == null || !t.isCurrent()) {
+            State.Unsent(text, UnsentReason.FIELD_CHANGED)
+        } else {
+            when (t.insert(text)) {
+                Insertion.INSERTED -> State.Inserted
+                Insertion.UNCONFIRMED -> State.Unsent(text, UnsentReason.UNCONFIRMED)
+                Insertion.REFUSED -> State.Unsent(text, UnsentReason.REFUSED)
+            }
         }
     }
 

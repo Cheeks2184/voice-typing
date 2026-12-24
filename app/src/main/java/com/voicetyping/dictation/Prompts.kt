@@ -3,6 +3,7 @@ package com.voicetyping.dictation
 import android.content.Context
 import com.voicetyping.R
 import com.voicetyping.dictation.DictationController.State
+import com.voicetyping.dictation.DictationController.UnsentReason
 import com.voicetyping.net.OpenRouterClient.Problem
 
 /**
@@ -19,6 +20,8 @@ object Prompts {
         RETRY(R.string.try_again, R.drawable.ic_retry),
         INSERT(R.string.insert, null),
         COPY(R.string.copy_text, null),
+        /** "It's there, I'm done": drops the held text without copying it. */
+        DONE(R.string.done, null),
         OPEN_SETTINGS(R.string.open_settings, null),
         ALLOW_MIC(R.string.allow, null),
         CLOSE(R.string.close, null),
@@ -55,16 +58,24 @@ object Prompts {
                     Prompt(status, title, body, Choice.DISCARD, primary)
                 }
             }
-            is State.Unsent -> if (state.refused) {
-                Prompt(
+            is State.Unsent -> when (state.reason) {
+                UnsentReason.REFUSED -> Prompt(
                     getString(R.string.status_unsent),
                     getString(R.string.refused_title),
                     getString(R.string.refused_body),
                     Choice.DISCARD,
                     Choice.COPY,
                 )
-            } else {
-                Prompt(
+                // The app took the text but wouldn't say whether it arrived. Usually it did;
+                // if not, the person can still copy it instead of losing it.
+                UnsentReason.UNCONFIRMED -> Prompt(
+                    "",
+                    getString(R.string.unconfirmed_title),
+                    getString(R.string.unconfirmed_body),
+                    Choice.DONE,
+                    Choice.COPY,
+                )
+                UnsentReason.FIELD_CHANGED -> Prompt(
                     getString(R.string.status_unsent),
                     getString(R.string.unsent_title),
                     quote(state.text),

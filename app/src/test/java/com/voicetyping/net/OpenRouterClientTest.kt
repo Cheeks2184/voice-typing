@@ -162,4 +162,127 @@ class OpenRouterClientTest {
     fun `parseModels returns an empty list for an empty data array`() {
         assertTrue(OpenRouterClient.parseModels("""{"data":[]}""").isEmpty())
     }
+
+    // --- parseVoiceModels (text-to-speech catalog) -------------------------------------
+    // Tests added with the Read aloud feature. speechJson() builds the smallest speech model
+    // the parser accepts; each test adds only the fields it is checking.
+
+    /** A minimal text-to-speech catalog entry with one response format and no voices, speed or limits. */
+    private fun speechJson(id: String, name: String, formats: String = """["mp3"]"""): String =
+        """{"id":"$id","name":"$name","output_modalities":[{"type":"speech","supported_parameters":{"response_format":{"type":"enum","values":$formats}}}]}"""
+
+    @Test
+    fun `parseVoiceModels reads voices formats speed range and max characters`() {
+        val json = """{"data":[{
+            "id":"heygen/x","name":"Heygen X",
+            "input_modalities":[{"type":"text","max_characters":5000}],
+            "output_modalities":[{"type":"speech","supported_parameters":{
+                "voice":{"type":"enum","values":["Ava","Ben"]},
+                "response_format":{"type":"enum","values":["mp3","pcm"]},
+                "speed":{"type":"range","min":0.7,"max":1.2}}}]}]}"""
+
+        val models = OpenRouterClient.parseVoiceModels(json)
+
+        assertEquals(1, models.size)
+        val model = models.single()
+        assertEquals("heygen/x", model.id)
+        assertEquals("Heygen X", model.name)
+        assertEquals(listOf("Ava", "Ben"), model.voices)
+        assertEquals(listOf("mp3", "pcm"), model.formats)
+        assertEquals(0.7..1.2, model.speedRange)
+        assertEquals(5000, model.maxChars)
+        assertNull(model.dollarsPerThousandChars)
+    }
+
+    @Test
+    fun `parseVoiceModels drops a speech model with no response format`() {
+        val json = """{"data":[{"id":"x/no-format","name":"No format","output_modalities":[
+            {"type":"speech","supported_parameters":{"voice":{"type":"enum","values":["Ava"]}}}]}]}"""
+
+        assertTrue(OpenRouterClient.parseVoiceModels(json).isEmpty())
+    }
+
+    @Test
+    fun `parseVoiceModels drops a model that only outputs text`() {
+        val json = """{"data":[{"id":"x/stt","name":"Transcriber","output_modalities":[{"type":"text"}]}]}"""
+
+        assertTrue(OpenRouterClient.parseVoiceModels(json).isEmpty())
+    }
+
+    @Test
+    fun `parseVoiceModels leaves speed range null when speed is not offered`() {
+        val json = """{"data":[${speechJson("a/bee", "Bee")}]}"""
+
+        assertNull(OpenRouterClient.parseVoiceModels(json).single().speedRange)
+    }
+
+    @Test
+    fun `parseVoiceModels leaves voices and max characters empty when not published`() {
+        val json = """{"data":[${speechJson("a/bee", "Bee")}]}"""
+        val model = OpenRouterClient.parseVoiceModels(json).single()
+
+        assertTrue(model.voices.isEmpty())
+        assertNull(model.maxChars)
+    }
+
+    @Test
+    fun `parseVoiceModels sorts models by name case-insensitively`() {
+        val json = """{"data":[${speechJson("z/one", "zeta")},${speechJson("a/two", "Alpha")}]}"""
+
+        assertEquals(listOf("a/two", "z/one"), OpenRouterClient.parseVoiceModels(json).map { it.id })
+    }
+
+    // --- parseVoicePrices --------------------------------------------------------------
+
+    @Test
+    fun `parseVoicePrices converts the per character price to dollars per thousand characters`() {
+        val json = """{"data":[
+            {"id":"x/tts","pricing":{"prompt":"0.00004","completion":"0"}},
+            {"id":"x/nopricing"}
+        ]}"""
+
+        val prices = OpenRouterClient.parseVoicePrices(json)
+
+        assertEquals(setOf("x/tts"), prices.keys)
+        assertEquals(0.04, prices.getValue("x/tts"), 1e-9)
+    }
+
+    @Test
+    fun `parseVoicePrices leaves out models that also charge for output`() {
+        val json = """{"data":[{"id":"x/paid-output","pricing":{"prompt":"0.00001","completion":"0.00002"}}]}"""
+
+        assertTrue(OpenRouterClient.parseVoicePrices(json).isEmpty())
+    }
+
+    // --- pickFormat and pcmSampleRate --------------------------------------------------
+
+    @Test
+    fun `pickFormat prefers mp3`() {
+        assertEquals("mp3", OpenRouterClient.pickFormat(listOf("mp3", "pcm")))
+    }
+
+    @Test
+    fun `pickFormat takes wav over raw pcm`() {
+        assertEquals("wav", OpenRouterClient.pickFormat(listOf("pcm", "wav")))
+    }
+
+    @Test
+    fun `pickFormat uses pcm when it is the only format offered`() {
+        assertEquals("pcm", OpenRouterClient.pickFormat(listOf("pcm")))
+    }
+
+    @Test
+    fun `pickFormat assumes mp3 when no formats are listed`() {
+        assertEquals("mp3", OpenRouterClient.pickFormat(emptyList()))
+    }
+
+    @Test
+    fun `pcmSampleRate is 44100 for HeyGen models`() {
+        assertEquals(44_100, OpenRouterClient.pcmSampleRate("heygen/x"))
+    }
+
+    @Test
+    fun `pcmSampleRate is 24000 for other models`() {
+        assertEquals(24_000, OpenRouterClient.pcmSampleRate("openai/tts-1"))
+    }
 }

@@ -2,6 +2,7 @@ package com.voicetyping.ime
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.util.Log
 import android.inputmethodservice.InputMethodService
 import android.view.View
 import android.view.WindowManager
@@ -39,10 +40,35 @@ class VoiceTypingIme : InputMethodService() {
     /** Inserts into the field the panel is open on, as long as it's still that field. */
     private inner class FieldTarget(private val key: FieldKey?) : DictationController.Target {
         override fun isCurrent() = inputViewShown && currentField == key
-        override fun insert(text: String): Boolean {
-            val ic = currentInputConnection ?: return false
-            val toCommit = TextSpacing.compose(ic.getTextBeforeCursor(1, 0), text, prefs.trailingSpace)
-            return ic.commitText(toCommit, 1)
+
+        /**
+         * Commits at the cursor, then reads back to make sure the app is still listening.
+         * commitText() returning true only means the call was sent: an app that has quietly
+         * dropped its connection discards the text and also stops answering reads. When
+         * neither the read before nor the read after gets an answer, we can't vouch for the
+         * text, so the person is asked to check (with a Copy option) instead of it silently
+         * vanishing.
+         *
+         * A readback that differs from what we sent is NOT treated as a failure here: this
+         * is the real keyboard connection, and apps legitimately reformat text (emoji,
+         * auto-capitalisation, length limits).
+         */
+        override fun insert(text: String): DictationController.Insertion {
+            val ic = currentInputConnection ?: return DictationController.Insertion.REFUSED
+            val before = ic.getTextBeforeCursor(1, 0)
+            val toCommit = TextSpacing.compose(before, text, prefs.trailingSpace)
+            if (toCommit.isEmpty()) return DictationController.Insertion.INSERTED
+            if (!ic.commitText(toCommit, 1)) {
+                Log.w(TAG, "Field connection rejected the text")
+                return DictationController.Insertion.REFUSED
+            }
+            val after = ic.getTextBeforeCursor(toCommit.length + 1, 0)
+            return if (before == null && after == null) {
+                Log.w(TAG, "Field isn't answering; can't confirm the text arrived")
+                DictationController.Insertion.UNCONFIRMED
+            } else {
+                DictationController.Insertion.INSERTED
+            }
         }
     }
 
@@ -135,6 +161,7 @@ class VoiceTypingIme : InputMethodService() {
                 (controller.state as? State.Unsent)?.let { Clipboard.copyPrivately(this, it.text) }
                 controller.discard(); backToKeyboard()
             }
+            Choice.DONE -> { controller.discard(); backToKeyboard() }
             Choice.OPEN_SETTINGS -> openSettings(requestMic = false)
             Choice.ALLOW_MIC -> openSettings(requestMic = true)
             Choice.CLOSE -> { controller.dismiss(); backToKeyboard() }
@@ -183,6 +210,7 @@ class VoiceTypingIme : InputMethodService() {
     }
 
     private companion object {
+        const val TAG = "VoiceTypingIme"
         const val HEIGHT_FRACTION = 783f / 2340f
     }
 }

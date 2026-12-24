@@ -3,12 +3,16 @@ package com.voicetyping.settings
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.drawable.Icon
 import android.provider.Settings
 import android.text.InputType
 import android.text.SpannableString
@@ -30,12 +34,19 @@ import android.widget.TextView
 import android.widget.Toast
 import com.voicetyping.R
 import com.voicetyping.net.OpenRouterClient
+import com.voicetyping.readaloud.ReadAloudPlayer
+import com.voicetyping.readaloud.ReadAloudTileService
+import com.voicetyping.readaloud.VoiceNames
+import com.voicetyping.update.AppUpdater
+import com.voicetyping.update.Versions
 import java.util.concurrent.Executors
 
 /**
  * The app's only screen (opened from the app drawer, or from the panel when something
  * needs fixing). Layout follows the approved mockup: a setup checklist that disappears
- * once everything is ready, then key/model/language, vocabulary chips, and toggles.
+ * once everything is ready, then key/model/language, vocabulary chips, and toggles; then
+ * Read aloud (voice model, voice, speed, sample, tile) and About (version, updates). An
+ * update card appears at the very top when GitHub has a newer version.
  *
  * Built in code rather than XML because almost every row is the same "title + value"
  * or "title + switch" shape; the helpers at the bottom keep that consistent.
@@ -66,6 +77,30 @@ class SettingsActivity : Activity() {
     /** Result of the last key check, so the row doesn't flicker on every resume. */
     private var keyStatus: OpenRouterClient.KeyCheck? = null
 
+    // ---- read aloud
+    private lateinit var readAloudDetails: List<View>
+    private lateinit var voiceModelValue: TextView
+    private lateinit var voiceValue: TextView
+    private lateinit var speedValue: TextView
+    private lateinit var speedRow: View
+    private lateinit var sampleLabel: TextView
+    private lateinit var tileRow: View
+    /** "Finish setting up Read aloud": shown while it's on but can't be started yet. */
+    private lateinit var readSetupRow: View
+    /** The voice catalog, kept after the first load so the voice list opens instantly. */
+    private var voiceModels: List<OpenRouterClient.VoiceModel>? = null
+    private var samplePlayer: ReadAloudPlayer? = null
+
+    // ---- updates
+    private lateinit var updater: AppUpdater
+    private lateinit var updateCard: LinearLayout
+    private lateinit var versionValue: TextView
+    /** A release found by a check, offered in the card until installed or skipped. */
+    private var availableUpdate: AppUpdater.Release? = null
+    private var updateBusy = false
+    /** Sent to Settings to allow installs; carry on with this release when back. */
+    private var awaitingInstallPermission: AppUpdater.Release? = null
+
     private val dp get() = resources.displayMetrics.density
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +108,7 @@ class SettingsActivity : Activity() {
         prefs = Prefs(this)
         secrets = SecretStore(this)
         guide = SetupGuide(this, prefs, secrets)
+        updater = AppUpdater(this)
         awaiting = savedInstanceState?.getString(STATE_AWAITING)?.let { SetupGuide.Step.valueOf(it) }
         buildUi()
         if (intent.getBooleanExtra(EXTRA_REQUEST_MIC, false)) requestMic()
@@ -82,6 +118,8 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshSetup()
+        refreshReadAloud()
+        resumeUpdateFlow()
         if (!prefs.onboarded) {
             // First launch: start the guided setup right away.
             prefs.onboarded = true
@@ -126,10 +164,17 @@ class SettingsActivity : Activity() {
                 if (s == SetupGuide.Step.MIC) requestMic()
             },
             onKey = { awaiting = SetupGuide.Step.KEY; editKey() },
+            onAddTile = { requestTile() },
         )
     }
 
+    override fun onPause() {
+        super.onPause()
+        samplePlayer?.stop()
+    }
+
     override fun onDestroy() {
+        samplePlayer?.release()
         io.shutdownNow()
         super.onDestroy()
     }
@@ -163,6 +208,7 @@ class SettingsActivity : Activity() {
             setPadding(px(4), px(8), px(4), px(16))
         })
 
+        updateCard = card().also { it.visibility = View.GONE; content.addView(it) }
         setupCard = card().also { content.addView(it) }
 
         content.addView(sectionLabel(getString(R.string.section_modes)))
@@ -217,6 +263,25 @@ class SettingsActivity : Activity() {
             content.addView(group)
         }
 
+        if (Prefs.BUBBLE_SUPPORTED) buildReadAloudSection()
+
+        content.addView(sectionLabel(getString(R.string.section_about)))
+        card().also { group ->
+            val row = rowContainer(clickable = true)
+            row.addView(title(getString(R.string.about_version, Versions.display(updater.installedVersion))), weighted())
+            versionValue = TextView(this).apply {
+                text = getString(R.string.update_check)
+                setTextColor(getColor(R.color.accent))
+                textSize = 14f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setPadding(px(12), 0, 0, 0)
+            }
+            row.addView(versionValue)
+            row.setOnClickListener { checkForUpdate(manual = true) }
+            group.addView(row)
+            content.addView(group)
+        }
+
         content.addView(secondary(getString(R.string.privacy_note)).apply {
             setPadding(px(6), px(4), px(6), 0)
             textSize = 12f
@@ -260,6 +325,7 @@ class SettingsActivity : Activity() {
                 SetupGuide.Step.KEY -> R.string.add
                 SetupGuide.Step.KEYBOARD -> R.string.turn_on
                 SetupGuide.Step.RIVALS -> R.string.fix
+                SetupGuide.Step.READ_SHORTCUT -> R.string.set_up
             })
             actionRow(setupCard, guide.rowLabel(step), action) { openGuide(step) }
         }
@@ -493,6 +559,398 @@ class SettingsActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ read aloud
+
+    /**
+     * "Read aloud" section: the switch, then (only while it's on) the voice choices, a
+     * sample, and the quick settings tile. Android 13+ only, like the service it uses.
+     */
+    private fun buildReadAloudSection() {
+        content.addView(sectionLabel(getString(R.string.section_read_aloud)))
+        card().also { group ->
+            switchRow(group, getString(R.string.pref_read_aloud), getString(R.string.pref_read_aloud_hint), prefs.readAloudEnabled) { on ->
+                prefs.readAloudEnabled = on
+                if (!on) samplePlayer?.stop()
+                refreshSetup()
+                refreshReadAloud()
+                if (on && !guide.accessibilityOn()) openGuide(SetupGuide.Step.ACCESSIBILITY)
+            }
+            // Shown first so an unfinished setup is the first thing seen after turning it on.
+            readSetupRow = rowContainer(clickable = true).apply {
+                addView(secondary(getString(R.string.read_setup_needed)).apply {
+                    setTextColor(getColor(R.color.accent))
+                    textSize = 14f
+                    typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                }, weighted())
+                addView(secondary(" ›").apply { setTextColor(getColor(R.color.accent)) })
+                setOnClickListener { readAloudSetupStep()?.let { openGuide(it) } }
+            }
+            group.addView(readSetupRow)
+            voiceModelValue = valueRow(group, getString(R.string.pref_voice_model)) { pickVoiceModel() }
+            // Model names are words, not IDs: cut them at the end, not the middle.
+            voiceModelValue.ellipsize = android.text.TextUtils.TruncateAt.END
+            voiceValue = valueRow(group, getString(R.string.pref_voice)) { pickVoice() }
+            speedValue = valueRow(group, getString(R.string.pref_voice_speed)) { pickSpeed() }
+            speedRow = speedValue.parent as View
+            sampleLabel = TextView(this).apply {
+                setTextColor(getColor(R.color.accent))
+                textSize = 14f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+                compoundDrawableTintList = getColorStateList(R.color.accent)
+                compoundDrawablePadding = px(8)
+            }
+            val sampleRow = rowContainer(clickable = true).apply {
+                addView(sampleLabel, weighted())
+                setOnClickListener { toggleSample() }
+            }
+            group.addView(sampleRow)
+            val tileValue: TextView
+            tileRow = rowContainer(clickable = true).apply {
+                val texts = LinearLayout(this@SettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(title(getString(R.string.pref_tile)))
+                    addView(secondary(getString(R.string.pref_tile_hint)).apply { textSize = 12f; setPadding(0, px(2), 0, 0) })
+                }
+                addView(texts, weighted())
+                tileValue = secondary(getString(R.string.add)).apply {
+                    setTextColor(getColor(R.color.accent))
+                    textSize = 14f
+                    setPadding(px(12), 0, 0, 0)
+                }
+                addView(tileValue)
+                setOnClickListener { requestTile() }
+            }
+            group.addView(tileRow)
+            readAloudDetails = listOf(voiceModelValue.parent as View, voiceValue.parent as View, speedRow, sampleRow, tileRow)
+            content.addView(group)
+        }
+        refreshReadAloud()
+    }
+
+    private fun refreshReadAloud() {
+        if (!::readAloudDetails.isInitialized) return
+        val on = prefs.readAloudEnabled
+        readAloudDetails.forEach { it.visibility = if (on) View.VISIBLE else View.GONE }
+        readSetupRow.visibility = if (on && readAloudSetupStep() != null) View.VISIBLE else View.GONE
+        voiceModelValue.text = prefs.voiceModelName
+        voiceValue.text = prefs.voice?.let { VoiceNames.displayName(it) } ?: getString(R.string.voice_default)
+        val range = prefs.voiceSpeedRange
+        speedRow.visibility = if (on && range != null) View.VISIBLE else View.GONE
+        speedValue.text = getString(R.string.speed_value, speedLabel(prefs.effectiveVoiceSpeed ?: 1.0))
+        if (samplePlayer?.isActive != true) showSampleIdle()
+        // Already in the panel: no need to offer it.
+        tileRow.visibility = if (on && !prefs.tileAdded) View.VISIBLE else View.GONE
+    }
+
+    /** The setup step Read aloud still needs (accessibility, then a way to start it), or null. */
+    private fun readAloudSetupStep(): SetupGuide.Step? = guide.pending().firstOrNull {
+        it == SetupGuide.Step.ACCESSIBILITY || it == SetupGuide.Step.READ_SHORTCUT
+    }
+
+    /** Loads the voice catalog (once per screen), then runs [then] with it, or null if it failed. */
+    private fun withVoiceModels(valueView: TextView, then: (List<OpenRouterClient.VoiceModel>?) -> Unit) {
+        voiceModels?.let { then(it); return }
+        val before = valueView.text
+        valueView.text = getString(R.string.loading)
+        io.execute {
+            val models = try { client.listVoiceModels() } catch (e: Exception) { null }
+            main.post {
+                if (isDestroyed) return@post
+                valueView.text = before
+                if (models != null) voiceModels = models
+                then(models)
+            }
+        }
+    }
+
+    private fun pickVoiceModel() = withVoiceModels(voiceModelValue) { models ->
+        if (models == null) {
+            Toast.makeText(this, R.string.model_list_failed, Toast.LENGTH_LONG).show()
+            return@withVoiceModels
+        }
+        val labels = models.map { m ->
+            // Provider names are already in the model name ("ElevenLabs: Eleven v4 Turbo").
+            val price = when (val p = m.dollarsPerThousandChars) {
+                null -> null
+                0.0 -> getString(R.string.voice_free)
+                else -> getString(R.string.voice_price, "$" + "%.3f".format(p).trimEnd('0').trimEnd('.'))
+            }
+            twoLine(m.name, price)
+        }
+        val current = models.indexOfFirst { it.id == prefs.voiceModel }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.voice_list_title)
+            .setSingleChoiceItems(labels.toTypedArray<CharSequence>(), current) { dialog, which ->
+                dialog.dismiss()
+                samplePlayer?.stop()
+                prefs.chooseVoiceModel(models[which])
+                refreshReadAloud()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickVoice() = withVoiceModels(voiceValue) { models ->
+        val voices = models?.firstOrNull { it.id == prefs.voiceModel }?.voices
+        if (voices.isNullOrEmpty()) {
+            // This model has a single built-in voice (or the list couldn't load).
+            Toast.makeText(this, if (models == null) R.string.model_list_failed else R.string.voice_only_default, Toast.LENGTH_LONG).show()
+            return@withVoiceModels
+        }
+        val names = VoiceNames.displayNames(voices)
+        val current = voices.indexOf(prefs.voice)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.voice_pick_title)
+            .setSingleChoiceItems(names.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                samplePlayer?.stop()
+                prefs.voice = voices[which]
+                refreshReadAloud()
+                toggleSample() // hear it straight away
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun pickSpeed() {
+        val range = prefs.voiceSpeedRange ?: return
+        val choices = (Prefs.SPEED_CHOICES.filter { it in range } + 1.0).distinct().sorted()
+        val current = choices.indexOfFirst { kotlin.math.abs(it - (prefs.effectiveVoiceSpeed ?: 1.0)) < 0.001 }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pref_voice_speed)
+            .setSingleChoiceItems(choices.map { getString(R.string.speed_value, speedLabel(it)) }.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                prefs.voiceSpeed = choices[which]
+                refreshReadAloud()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun speedLabel(v: Double) = "%.2f".format(v).trimEnd('0').trimEnd('.').let { if ('.' in it) it else "$it.0" }
+
+    /** Plays (or stops) a short sentence in the chosen voice, using the real Read aloud player. */
+    private fun toggleSample() {
+        val player = samplePlayer ?: ReadAloudPlayer(this, object : ReadAloudPlayer.Listener {
+            override fun onPhase(phase: ReadAloudPlayer.Phase) {
+                // While loading or playing, the row is the stop button: say so.
+                sampleLabel.setText(if (phase == ReadAloudPlayer.Phase.PREPARING) R.string.loading else R.string.stop_sample)
+                sampleLabel.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_stop, 0, 0, 0)
+            }
+            override fun onFinished() = showSampleIdle()
+            override fun onFailed(problem: OpenRouterClient.Problem) {
+                showSampleIdle()
+                Toast.makeText(this@SettingsActivity, R.string.sample_failed, Toast.LENGTH_LONG).show()
+            }
+        }).also { samplePlayer = it }
+        if (player.isActive) {
+            player.stop()
+            showSampleIdle()
+        } else {
+            player.play(getString(R.string.sample_text))
+        }
+    }
+
+    private fun showSampleIdle() {
+        sampleLabel.setText(R.string.play_sample)
+        sampleLabel.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+    }
+
+    /** Android 13+'s one-tap "Add tile to quick settings?" prompt (Read aloud only exists on 13+). */
+    private fun requestTile() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val sbm = getSystemService(StatusBarManager::class.java) ?: return
+        sbm.requestAddTileService(
+            ComponentName(this, ReadAloudTileService::class.java),
+            getString(R.string.tile_label),
+            Icon.createWithResource(this, R.drawable.ic_speaker),
+            mainExecutor,
+        ) { result ->
+            if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+                result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+            ) {
+                prefs.tileAdded = true
+                if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED) {
+                    Toast.makeText(this, R.string.tile_added, Toast.LENGTH_SHORT).show()
+                }
+                refreshSetup()
+                refreshReadAloud()
+                continueGuide()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ updates
+
+    /**
+     * On every visit: finish an update that was waiting for install permission, or look for
+     * a new version if it's been a while ([UPDATE_CHECK_INTERVAL_MS]).
+     */
+    private fun resumeUpdateFlow() {
+        awaitingInstallPermission?.let { release ->
+            awaitingInstallPermission = null
+            if (updater.canInstall()) downloadAndInstall(release)
+            return
+        }
+        // Mid-download the card is showing progress: leave it be.
+        if (updateBusy) return
+        if (System.currentTimeMillis() - prefs.lastUpdateCheck > UPDATE_CHECK_INTERVAL_MS) checkForUpdate(manual = false)
+        renderUpdateCard()
+    }
+
+    private fun checkForUpdate(manual: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        if (manual) versionValue.setText(R.string.update_checking)
+        io.execute {
+            val result = updater.check()
+            main.post {
+                if (isDestroyed) return@post
+                updateBusy = false
+                if (result !is AppUpdater.CheckResult.Failed) prefs.lastUpdateCheck = System.currentTimeMillis()
+                when (result) {
+                    is AppUpdater.CheckResult.Available -> {
+                        availableUpdate = result.release
+                        // A manual check always shows it, even if "Not now" was tapped before.
+                        if (manual) prefs.skippedUpdate = null
+                        versionValue.setText(R.string.update_check)
+                    }
+                    AppUpdater.CheckResult.UpToDate -> {
+                        availableUpdate = null
+                        versionValue.setText(if (manual) R.string.update_current else R.string.update_check)
+                    }
+                    AppUpdater.CheckResult.Failed -> {
+                        versionValue.setText(R.string.update_check)
+                        if (manual) Toast.makeText(this, R.string.update_check_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+                renderUpdateCard()
+            }
+        }
+    }
+
+    /**
+     * The card at the top: what's new, plus Not now / Update. While busy, [progressText]
+     * replaces the buttons, with a bar when the download [percent] is known.
+     */
+    private fun renderUpdateCard(progressText: String? = null, percent: Int? = null) {
+        val release = availableUpdate
+        updateCard.removeAllViews()
+        if (release == null || (progressText == null && prefs.skippedUpdate == release.tag)) {
+            updateCard.visibility = View.GONE
+            return
+        }
+        updateCard.visibility = View.VISIBLE
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(16), px(14), px(16), px(12))
+        }
+        body.addView(title(getString(R.string.update_title, release.displayVersion)).apply {
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        })
+        if (release.notes.isNotEmpty()) {
+            body.addView(secondary(release.notes).apply {
+                setPadding(0, px(4), 0, 0)
+                setLineSpacing(0f, 1.1f)
+                // Keep the card short; the full notes are on the release page.
+                maxLines = 4
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+        }
+        if (percent != null) {
+            body.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                progress = percent
+                progressTintList = getColorStateList(R.color.accent)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = px(12)
+            })
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, px(12), 0, 0)
+        }
+        if (progressText != null) {
+            actions.addView(secondary(progressText))
+        } else {
+            actions.addView(pillButton(getString(R.string.not_now), primary = false) {
+                prefs.skippedUpdate = release.tag
+                renderUpdateCard()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)).apply { marginEnd = px(8) })
+            actions.addView(pillButton(getString(R.string.update_action), primary = true) { startUpdate(release) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)))
+        }
+        body.addView(actions)
+        updateCard.addView(body)
+    }
+
+    private fun startUpdate(release: AppUpdater.Release) {
+        if (!updater.canInstall()) {
+            guide.showInstallPermission { awaitingInstallPermission = release }
+            return
+        }
+        downloadAndInstall(release)
+    }
+
+    private fun downloadAndInstall(release: AppUpdater.Release) {
+        if (updateBusy) return
+        updateBusy = true
+        renderUpdateCard(getString(R.string.update_downloading, 0), percent = 0)
+        io.execute {
+            var lastShown = -1
+            val result = try {
+                updater.download(release) { fraction ->
+                    val pct = (fraction * 100).toInt()
+                    if (pct != lastShown) {
+                        lastShown = pct
+                        main.post { if (!isDestroyed && updateBusy) renderUpdateCard(getString(R.string.update_downloading, pct), percent = pct) }
+                    }
+                }
+            } catch (e: Exception) {
+                AppUpdater.DownloadResult.Failed
+            }
+            if (result is AppUpdater.DownloadResult.Ready) {
+                main.post { if (!isDestroyed) renderUpdateCard(getString(R.string.update_installing)) }
+                // Copying the file to the installer is slow-ish: keep it off the main thread.
+                val installed = try {
+                    updater.install(result.apk)
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+                main.post {
+                    updateBusy = false
+                    if (isDestroyed) return@post
+                    if (!installed) {
+                        Toast.makeText(this, R.string.update_failed, Toast.LENGTH_LONG).show()
+                        renderUpdateCard()
+                        return@post
+                    }
+                    // The installer takes over from here; offer the button again if they back out.
+                    main.postDelayed({ if (!isDestroyed && !updateBusy) renderUpdateCard() }, 4_000)
+                }
+                return@execute
+            }
+            main.post {
+                updateBusy = false
+                if (isDestroyed) return@post
+                when (result) {
+                    is AppUpdater.DownloadResult.Ready -> Unit // handled above
+                    AppUpdater.DownloadResult.Failed -> {
+                        Toast.makeText(this, R.string.update_download_failed, Toast.LENGTH_LONG).show()
+                        renderUpdateCard()
+                    }
+                    AppUpdater.DownloadResult.NotTrusted -> {
+                        Toast.makeText(this, R.string.update_not_trusted, Toast.LENGTH_LONG).show()
+                        renderUpdateCard()
+                    }
+                }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ view helpers
 
     private fun px(v: Int) = (v * dp).toInt()
@@ -599,6 +1057,32 @@ class SettingsActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
+    /** A list item with a smaller grey second line (null: just the first). */
+    private fun twoLine(first: String, second: String?): CharSequence {
+        if (second == null) return first
+        val line = "$first\n$second"
+        return SpannableString(line).apply {
+            val start = first.length + 1
+            setSpan(RelativeSizeSpan(0.8f), start, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(getColor(R.color.settings_text_secondary)), start, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Rounded pill button, filled with the accent for the main choice. */
+    private fun pillButton(label: String, primary: Boolean, onClick: () -> Unit) =
+        android.widget.Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = label
+            isAllCaps = false
+            stateListAnimator = null
+            textSize = 13f
+            minWidth = px(88)
+            minimumWidth = px(88)
+            setPadding(px(16), 0, px(16), 0)
+            setBackgroundResource(if (primary) R.drawable.bg_pill_accent else R.drawable.bg_chip)
+            setTextColor(getColor(if (primary) R.color.on_accent else R.color.settings_text))
+            setOnClickListener { onClick() }
+        }
+
     private fun padded(view: View) = FrameLayout(this).apply {
         setPadding(px(24), px(8), px(24), 0)
         addView(view)
@@ -613,5 +1097,7 @@ class SettingsActivity : Activity() {
         private const val STATE_AWAITING = "awaiting_step"
         /** OpenRouter rejects vocabulary terms longer than 100 characters. */
         private const val MAX_TERM_LENGTH = 100
+        /** How often opening settings looks for a new version on GitHub. */
+        private const val UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000L
     }
 }

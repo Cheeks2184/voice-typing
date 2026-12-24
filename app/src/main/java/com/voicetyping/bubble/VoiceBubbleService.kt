@@ -1,15 +1,21 @@
 package com.voicetyping.bubble
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.InputMethod
+import android.content.SharedPreferences
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.os.Build
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import com.voicetyping.R
@@ -18,12 +24,18 @@ import com.voicetyping.dictation.DictationController
 import com.voicetyping.dictation.DictationController.State
 import com.voicetyping.dictation.Prompts
 import com.voicetyping.dictation.Prompts.Choice
+import com.voicetyping.readaloud.ReadAloudController
 import com.voicetyping.settings.Prefs
 import com.voicetyping.settings.SettingsActivity
 import com.voicetyping.util.TextSpacing
 
 /**
- * The floating mic button: dictation next to any keyboard (Samsung's included).
+ * Voice typing's accessibility service. It hosts two independent features, each with its
+ * own switch in settings:
+ *  - the floating mic button: dictation next to any keyboard (Samsung's included), and
+ *  - Read aloud ([ReadAloudController]): tap a message, hear it in a natural voice.
+ * (The class keeps its original name: renaming it would switch the service off for
+ * everyone who already allowed it.)
  *
  * What the accessibility access is used for, and nothing else:
  *  1. Knowing which text box is focused, through Android's accessibility input-method
@@ -31,7 +43,9 @@ import com.voicetyping.util.TextSpacing
  *     exactly the way a keyboard commits text, at the cursor.
  *  2. Knowing where the keyboard is on screen (the window list), so the button can sit
  *     just above it and hide when it closes.
- * It never reads the text on screen, and nothing about other apps is stored or sent.
+ *  3. Read aloud only: reading the one message the person taps, after they press the
+ *     accessibility button or the quick settings tile.
+ * Nothing else on screen is read, and nothing about other apps is stored or sent.
  *
  * Visibility rules for the round button: the feature is on, a keyboard is showing, the
  * focused box is a normal text box (never a password or PIN box), the app isn't on the
@@ -57,6 +71,25 @@ class VoiceBubbleService : AccessibilityService() {
     /** Top edge of the on-screen keyboard in screen pixels, or null when it's closed. */
     private var keyboardTop: Int? = null
 
+    private var readAloud: ReadAloudController? = null
+
+    /** The accessibility button (or gesture) for Read aloud. */
+    private val buttonCallback = object : AccessibilityButtonController.AccessibilityButtonCallback() {
+        override fun onClicked(controller: AccessibilityButtonController) {
+            readAloud?.onTrigger()
+        }
+
+        override fun onAvailabilityChanged(controller: AccessibilityButtonController, available: Boolean) {
+            prefs.a11yButtonReady = available
+        }
+    }
+    private var buttonRegistered = false
+
+    /** Applies switches flipped in the settings screen while the service is running. */
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == Prefs.READ_ALOUD_ENABLED) syncReadAloud()
+    }
+
     // ------------------------------------------------------------------ setup
 
     override fun onServiceConnected() {
@@ -65,13 +98,59 @@ class VoiceBubbleService : AccessibilityService() {
         overlay = BubbleOverlay(this, overlayCallbacks)
         controller = DictationController(this, "bubble", ui)
         controller.restoreLeftover()
+        instance = this
+        prefs.listen(prefsListener)
+        syncReadAloud()
         refreshKeyboard()
         update()
+    }
+
+    /**
+     * Read aloud on: ask Android for the accessibility button and listen to it. Off: give
+     * the button back and stop anything being read.
+     */
+    private fun syncReadAloud() {
+        val on = prefs.readAloudEnabled
+        serviceInfo?.let { info ->
+            val has = info.flags and AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON != 0
+            if (on != has) {
+                info.flags = if (on) {
+                    info.flags or AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON
+                } else {
+                    info.flags and AccessibilityServiceInfo.FLAG_REQUEST_ACCESSIBILITY_BUTTON.inv()
+                }
+                serviceInfo = info
+            }
+        }
+        if (on) {
+            if (readAloud == null) readAloud = ReadAloudController(this, anchorTop = { anchorTop }, onBusyChanged = { update() })
+            if (!buttonRegistered) {
+                accessibilityButtonController.registerAccessibilityButtonCallback(buttonCallback)
+                buttonRegistered = true
+            }
+            prefs.a11yButtonReady = accessibilityButtonController.isAccessibilityButtonAvailable
+        } else {
+            if (buttonRegistered) {
+                accessibilityButtonController.unregisterAccessibilityButtonCallback(buttonCallback)
+                buttonRegistered = false
+            }
+            readAloud?.release()
+            readAloud = null
+        }
+    }
+
+    /** Called by the quick settings tile. Returns false if Read aloud is switched off. */
+    fun startReadAloudFromTile(): Boolean {
+        val r = readAloud ?: return false
+        performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        r.onTrigger(delayMs = SHADE_CLOSE_MS)
+        return true
     }
 
     override fun onCreateInputMethod(): InputMethod = FieldWatcher()
 
     /** Android's accessibility input channel: tells us about focused text boxes, lets us type. */
+    @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
     private inner class FieldWatcher : InputMethod(this) {
         override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
             super.onStartInput(attribute, restarting)
@@ -113,9 +192,22 @@ class VoiceBubbleService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        shutDown()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        shutDown()
+        super.onDestroy()
+    }
+
+    private fun shutDown() {
+        if (instance === this) instance = null
+        if (::prefs.isInitialized) prefs.unlisten(prefsListener)
         if (::overlay.isInitialized) overlay.hide()
         if (::controller.isInitialized) controller.release()
-        return super.onUnbind(intent)
+        readAloud?.release()
+        readAloud = null
     }
 
     // ------------------------------------------------------------------ decisions
@@ -159,6 +251,8 @@ class VoiceBubbleService : AccessibilityService() {
     /** Re-evaluates what (if anything) should be on screen. Cheap; called on every change. */
     private fun update() {
         if (!::overlay.isInitialized) return
+        // Read aloud's bar follows the same keyboard edge and screen width as the mic button.
+        readAloud?.reposition()
         val pkg = field?.packageName
         val inOurApp = pkg == packageName
         val eligibleField = prefs.bubbleEnabled && field != null && fieldAllowsDictation && !inOurApp &&
@@ -172,6 +266,8 @@ class VoiceBubbleService : AccessibilityService() {
             State.Inserted -> controller.dismiss()
             State.Idle -> when {
                 !eligibleField || keyboardTop == null -> { hidePromptFor = null; overlay.hide() }
+                // Read aloud's picker, bar or card is up: step aside instead of overlapping it.
+                readAloud?.isBusy == true -> overlay.hide()
                 hidePromptFor == pkg -> showHidePrompt(pkg!!)
                 else -> overlay.showButton(anchorTop, prefs.bubbleSide, liftPx(), screenWidth)
             }
@@ -207,36 +303,118 @@ class VoiceBubbleService : AccessibilityService() {
 
     // ------------------------------------------------------------------ dictation
 
+    @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
     private inner class FieldTarget(private val key: FieldKey?) : DictationController.Target {
         override fun isCurrent() = key != null && field == key && inputMethod?.currentInputStarted == true
 
         /**
-         * Types the text the way a keyboard does (commitText at the cursor). Then checks it
-         * actually landed; a few apps ignore typed text from anything but a real keyboard,
-         * and for those we fall back to pasting.
+         * Puts the text in, trying three routes in order and only reporting success when it
+         * can actually tell:
+         *
+         *  1. Type it through Android's input-method channel (commitText at the cursor, the
+         *     way a keyboard does), then read the end back to confirm it landed.
+         *  2. If the app answered but the text isn't there (it ignores typed text from
+         *     anything but a real keyboard), paste through the same channel.
+         *  3. If the channel doesn't answer at all, paste straight into the focused text box
+         *     with an accessibility action.
+         *
+         * Route 3 is the important one. Some apps (seen in Discord and messaging apps) stop
+         * answering on this channel after a while, typically after sending a message, until
+         * the app is closed and reopened. Anything typed down it is silently dropped. Older
+         * versions treated "no answer" as "it worked", so dictations vanished without a word.
+         * A channel that won't answer the first read is now skipped entirely, and nothing is
+         * typed blind, so text is never doubled up or lost.
          */
-        override fun insert(text: String): Boolean {
-            val ic = inputMethod?.currentInputConnection ?: return false
-            val before = ic.getSurroundingText(1, 0, 0)?.text
+        override fun insert(text: String): DictationController.Insertion {
+            val ic = inputMethod?.currentInputConnection
+            val before = ic?.getSurroundingText(1, 0, 0)?.text
+            if (ic == null || before == null) {
+                Log.w(TAG, "Field isn't answering on the input channel (connected=${ic != null}); pasting directly")
+                return pasteIntoFocusedField(text)
+            }
+
             val toCommit = TextSpacing.compose(before, text, prefs.trailingSpace)
+            if (toCommit.isEmpty()) return DictationController.Insertion.INSERTED
+            val span = toCommit.length + LANDED_CONTEXT
+            val untouched = ic.getSurroundingText(span, 0, 0)?.text?.toString()
             ic.commitText(toCommit, 1, null)
-            if (landed(toCommit)) return true
+            // null = it answered a moment ago but not now: assume it went in rather than risk
+            // pasting a second copy.
+            if (landed(ic, toCommit, span, untouched) != false) return DictationController.Insertion.INSERTED
 
             Log.i(TAG, "Typed text didn't land; trying paste")
             val previous = Clipboard.snapshot(this@VoiceBubbleService)
             Clipboard.copyPrivately(this@VoiceBubbleService, toCommit)
             ic.performContextMenuAction(android.R.id.paste)
-            val ok = landed(toCommit)
-            if (ok) Clipboard.restore(this@VoiceBubbleService, previous)
-            return ok
+            if (landed(ic, toCommit, span, untouched) != false) {
+                Clipboard.restoreLater(this@VoiceBubbleService, previous, toCommit)
+                return DictationController.Insertion.INSERTED
+            }
+            Log.i(TAG, "Paste through the input channel didn't land either; pasting directly")
+            return pasteIntoFocusedField(text, previous)
         }
 
-        /** True when the text just before the cursor ends with what we inserted. */
-        private fun landed(inserted: String): Boolean {
-            val ic = inputMethod?.currentInputConnection ?: return false
-            val window = ic.getSurroundingText(inserted.length + 1, 0, 0) ?: return true // can't tell: assume yes
-            return window.text.toString().endsWith(inserted.trimEnd()) ||
-                window.text.toString().trimEnd().endsWith(inserted.trim())
+        /**
+         * Whether the text went in: true when the text before the cursor ends with it, or has
+         * changed at all since [untouched] was read (an app that reformats input, say emoji
+         * shortcodes or smart quotes, still took it). False only when nothing changed, so a
+         * fallback never pastes a second copy. Null when the app won't say.
+         */
+        private fun landed(
+            ic: InputMethod.AccessibilityInputConnection,
+            inserted: String,
+            span: Int,
+            untouched: String?,
+        ): Boolean? {
+            val window = ic.getSurroundingText(span, 0, 0)?.text?.toString() ?: return null
+            if (window.endsWith(inserted.trimEnd()) || window.trimEnd().endsWith(inserted.trim())) return true
+            return untouched != null && window != untouched
+        }
+
+        /**
+         * Pastes into the focused text box with ACTION_PASTE, which goes through the app's
+         * accessibility support instead of its input connection, so it still works when the
+         * connection has gone quiet. Only the cursor position is looked at (for spacing),
+         * never the box's text. The app's answer to the action is the confirmation.
+         *
+         * @param previousClip what was on the clipboard before an earlier paste attempt in
+         *                     this same insert, so it's restored rather than our own text.
+         */
+        private fun pasteIntoFocusedField(
+            text: String,
+            previousClip: ClipData? = Clipboard.snapshot(this@VoiceBubbleService),
+        ): DictationController.Insertion {
+            val node = try {
+                findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            } catch (e: Exception) {
+                null
+            }
+            // Only paste into an editable box in the app this dictation was made for.
+            if (node == null || !node.isEditable || node.packageName?.toString() != key?.packageName) {
+                Log.w(TAG, "No matching focused text box to paste into (found=${node != null})")
+                return DictationController.Insertion.REFUSED
+            }
+            val cursor = minOf(node.textSelectionStart, node.textSelectionEnd)
+            val cursorAtStart = when {
+                node.isShowingHintText -> true // empty box showing its placeholder
+                cursor < 0 -> null
+                else -> cursor == 0
+            }
+            val toPaste = TextSpacing.composeAtCursor(cursorAtStart, text, prefs.trailingSpace)
+            if (toPaste.isEmpty()) return DictationController.Insertion.INSERTED
+
+            Clipboard.copyPrivately(this@VoiceBubbleService, toPaste)
+            val ok = try {
+                node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            } catch (e: Exception) {
+                false
+            }
+            // Some apps (web-based text boxes especially) finish the paste a moment after
+            // performAction returns, so the old clipboard goes back shortly afterwards. On
+            // failure our text stays there (marked private), ready to paste by hand.
+            if (ok) Clipboard.restoreLater(this@VoiceBubbleService, previousClip, toPaste)
+            Log.i(TAG, "Direct paste ${if (ok) "worked" else "was refused"}")
+            return if (ok) DictationController.Insertion.INSERTED else DictationController.Insertion.REFUSED
         }
     }
 
@@ -265,6 +443,7 @@ class VoiceBubbleService : AccessibilityService() {
             }
             Choice.OPEN_SETTINGS -> { if (!controller.hasPending) controller.dismiss(); openSettings(false) }
             Choice.ALLOW_MIC -> { controller.dismiss(); openSettings(true) }
+            Choice.DONE -> controller.discard()
             Choice.CLOSE, Choice.KEYBOARD -> controller.dismiss()
             Choice.RECORD_AGAIN, Choice.RESTART -> { controller.dismiss(); controller.start(target) }
         }
@@ -306,7 +485,16 @@ class VoiceBubbleService : AccessibilityService() {
         getString(R.string.this_app)
     }
 
-    private companion object {
-        const val TAG = "VoiceTypingBubble"
+    companion object {
+        private const val TAG = "VoiceTypingBubble"
+        /** Time for the notification shade to slide away before the picker appears. */
+        private const val SHADE_CLOSE_MS = 350L
+        /** Extra characters read before the cursor when checking that text went in. */
+        private const val LANDED_CONTEXT = 32
+
+        /** The running service, for the quick settings tile; null when access is off. */
+        @Volatile
+        var instance: VoiceBubbleService? = null
+            private set
     }
 }

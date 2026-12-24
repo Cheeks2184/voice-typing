@@ -6,7 +6,10 @@
    - flagInputMethodEditor (Android 13+): the focused-field channel used to type text,
      the same way a keyboard does.
    - flagRetrieveInteractiveWindows + canRetrieveWindowContent: required by Android to
-     list windows (to find the keyboard's position). The app never reads node text.
+     list windows (to find the keyboard's position), and for Read aloud to read the one
+     message the person taps after starting it. No other node text is ever read.
+   - The accessibility button is requested at runtime (flagRequestAccessibilityButton),
+     only while Read aloud is switched on (VoiceBubbleService.syncReadAloud).
    - isAccessibilityTool="false": honest labelling; Android shows its full warning.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"

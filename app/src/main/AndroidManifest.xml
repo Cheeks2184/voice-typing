@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Exactly what dictation needs, nothing more. -->
+    <!-- Exactly what dictation, Read aloud and updates need, nothing more. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Installing a newer Voice typing from GitHub (update/AppUpdater). Android still asks
+         the person to allow it, and only accepts APKs signed with this app's own key. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Lets the "hide in this app" prompt show app names (launchable apps only). -->
     <queries>
@@ -60,5 +63,28 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service" />
         </service>
+
+        <!-- "Read aloud" quick settings tile. Only the system may bind it. Android 13+, like
+             the accessibility service it talks to. -->
+        <service
+            android:name=".readaloud.ReadAloudTileService"
+            android:enabled="@bool/bubble_supported"
+            android:exported="true"
+            android:icon="@drawable/ic_speaker"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="false" />
+        </service>
+
+        <!-- Results from Android's installer for in-app updates. Not exported: only this
+             app's own installer session can reach it. -->
+        <receiver
+            android:name=".update.UpdateResultReceiver"
+            android:exported="false" />
     </application>
 </manifest>

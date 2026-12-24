@@ -90,6 +90,108 @@ class Prefs(context: Context) {
         get() = prefs.getInt(BUBBLE_LIFT, -1).takeIf { it >= 0 }
         set(value) = prefs.edit().putInt(BUBBLE_LIFT, value ?: -1).apply()
 
+    // ---- read aloud --------------------------------------------------------------
+
+    /** The person turned Read aloud on (it also needs accessibility access, Android 13+). */
+    var readAloudEnabled: Boolean
+        get() = BUBBLE_SUPPORTED && prefs.getBoolean(READ_ALOUD_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(READ_ALOUD_ENABLED, value).apply()
+
+    var voiceModel: String
+        get() = prefs.getString(VOICE_MODEL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_VOICE_MODEL
+        set(value) = prefs.edit().putString(VOICE_MODEL, value.trim()).apply()
+
+    /** The chosen voice model's display name, without the "Provider: " prefix. */
+    val voiceModelName: String
+        get() = prefs.getString(VOICE_MODEL_NAME, null)
+            ?: if (voiceModel == DEFAULT_VOICE_MODEL) DEFAULT_VOICE_MODEL_NAME else voiceModel
+
+    /** Voice ID for [voiceModel], or null for the model's own default. */
+    var voice: String?
+        get() = if (prefs.contains(VOICE)) prefs.getString(VOICE, null) else DEFAULT_VOICE.takeIf { voiceModel == DEFAULT_VOICE_MODEL }
+        set(value) = prefs.edit().putString(VOICE, value).apply()
+
+    var voiceSpeed: Double
+        get() = prefs.getFloat(VOICE_SPEED, 1f).toDouble()
+        set(value) = prefs.edit().putFloat(VOICE_SPEED, value.toFloat()).apply()
+
+    /**
+     * What the chosen voice model accepts, remembered when it's picked so reading doesn't
+     * need to look the catalog up every time. Defaults match [DEFAULT_VOICE_MODEL].
+     */
+    var voiceFormats: List<String>
+        get() = prefs.getString(VOICE_FORMATS, null)?.split(',')?.filter { it.isNotBlank() } ?: listOf("mp3", "pcm")
+        set(value) = prefs.edit().putString(VOICE_FORMATS, value.joinToString(",")).apply()
+
+    var voiceMaxChars: Int?
+        get() = prefs.getInt(VOICE_MAX_CHARS, -1).takeIf { it > 0 }
+        set(value) = prefs.edit().putInt(VOICE_MAX_CHARS, value ?: -1).apply()
+
+    /** Allowed speed range for the chosen model; null when its speed can't be changed. */
+    var voiceSpeedRange: ClosedFloatingPointRange<Double>?
+        get() {
+            val min = prefs.getFloat(VOICE_SPEED_MIN, -1f)
+            val max = prefs.getFloat(VOICE_SPEED_MAX, -1f)
+            return if (min > 0 && max > min) min.toDouble()..max.toDouble() else null
+        }
+        set(value) = prefs.edit()
+            .putFloat(VOICE_SPEED_MIN, value?.start?.toFloat() ?: -1f)
+            .putFloat(VOICE_SPEED_MAX, value?.endInclusive?.toFloat() ?: -1f)
+            .apply()
+
+    /** Saves a newly chosen voice model with everything reading needs to know about it. */
+    fun chooseVoiceModel(model: OpenRouterClient.VoiceModel) {
+        val keepVoice = voice?.takeIf { it in model.voices }
+        prefs.edit()
+            .putString(VOICE_MODEL, model.id)
+            .putString(VOICE_MODEL_NAME, model.name.substringAfter(": "))
+            .putString(VOICE, keepVoice ?: model.voices.firstOrNull { it.equals(DEFAULT_VOICE, true) } ?: model.voices.firstOrNull())
+            .putString(VOICE_FORMATS, model.formats.joinToString(","))
+            .putInt(VOICE_MAX_CHARS, model.maxChars ?: -1)
+            .putFloat(VOICE_SPEED_MIN, model.speedRange?.start?.toFloat() ?: -1f)
+            .putFloat(VOICE_SPEED_MAX, model.speedRange?.endInclusive?.toFloat() ?: -1f)
+            .putFloat(VOICE_SPEED, model.speedRange?.let { voiceSpeed.coerceIn(it.start, it.endInclusive) }?.toFloat() ?: 1f)
+            .apply()
+    }
+
+    /** The speed actually sent: the chosen one, kept inside what the model allows. */
+    val effectiveVoiceSpeed: Double?
+        get() = voiceSpeedRange?.let { voiceSpeed.coerceIn(it.start, it.endInclusive) }
+
+    // ---- what Android has told the service (read by settings for the checklist) --------
+
+    /**
+     * The service's last report of whether its accessibility button is available. Only a
+     * fallback: SetupGuide.shortcutAssigned reads the actual assignment when Android allows.
+     */
+    var a11yButtonReady: Boolean
+        get() = prefs.getBoolean(A11Y_BUTTON_READY, false)
+        set(value) = prefs.edit().putBoolean(A11Y_BUTTON_READY, value).apply()
+
+    /** The Read aloud quick settings tile is in the person's panel (reported by the tile). */
+    var tileAdded: Boolean
+        get() = prefs.getBoolean(TILE_ADDED, false)
+        set(value) = prefs.edit().putBoolean(TILE_ADDED, value).apply()
+
+    // ---- updates ------------------------------------------------------------------
+
+    /** When GitHub was last asked about a new version (ms since epoch). */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(LAST_UPDATE_CHECK, value).apply()
+
+    /** A version the person tapped "Not now" on; not offered again until a newer one appears. */
+    var skippedUpdate: String?
+        get() = prefs.getString(SKIPPED_UPDATE, null)
+        set(value) = prefs.edit().putString(SKIPPED_UPDATE, value).apply()
+
+    /** Lets a component react to changes made in the settings screen (e.g. the service). */
+    fun listen(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun unlisten(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     /** The pause length that ends a recording, or null when automatic finishing is off. */
     val effectiveAutoFinishMs: Long? get() = if (autoFinish) autoFinishDelayMs else null
 
@@ -111,6 +213,26 @@ class Prefs(context: Context) {
         private const val BUBBLE_HIDDEN = "bubble_hidden_apps"
         private const val BUBBLE_SIDE = "bubble_side"
         private const val BUBBLE_LIFT = "bubble_lift_px"
+        const val READ_ALOUD_ENABLED = "read_aloud_enabled"
+        private const val VOICE_MODEL = "voice_model"
+        private const val VOICE = "voice"
+        private const val VOICE_MODEL_NAME = "voice_model_name"
+        private const val VOICE_SPEED = "voice_speed"
+        private const val VOICE_FORMATS = "voice_formats"
+        private const val VOICE_MAX_CHARS = "voice_max_chars"
+        private const val VOICE_SPEED_MIN = "voice_speed_min"
+        private const val VOICE_SPEED_MAX = "voice_speed_max"
+        private const val A11Y_BUTTON_READY = "a11y_button_ready"
+        private const val TILE_ADDED = "tile_added"
+        private const val LAST_UPDATE_CHECK = "last_update_check"
+        private const val SKIPPED_UPDATE = "skipped_update"
+
+        /** Natural, quick to start, and widely available; changeable in settings. */
+        const val DEFAULT_VOICE_MODEL = "elevenlabs/eleven-v4-turbo"
+        const val DEFAULT_VOICE_MODEL_NAME = "Eleven v4 Turbo"
+        const val DEFAULT_VOICE = "sarah"
+        /** Speeds offered (each model's own range further limits these). */
+        val SPEED_CHOICES = listOf(0.8, 0.9, 1.0, 1.1, 1.2, 1.35, 1.5)
 
         const val DEFAULT_AUTO_FINISH_DELAY_MS = 2_000L
         val AUTO_FINISH_CHOICES_MS = listOf(1_500L, 2_000L, 3_000L)

@@ -1,8 +1,11 @@
 # Voice typing
 
 Android dictation backed by a speech model on [OpenRouter](https://openrouter.ai)
-(default: `assemblyai/universal-3-6-pro`). There are two ways to use it, and both share
-the same recording, sending and retry logic:
+(default: `assemblyai/universal-3-6-pro`), plus **Read aloud**: tap a message in any app
+and hear it in a natural voice from one of OpenRouter's text-to-speech models. The app also
+**updates itself** from this repository's GitHub releases.
+
+There are two ways to dictate, and both share the same recording, sending and retry logic:
 
 - **HeliBoard mic key.** Tap HeliBoard's mic, talk, tap **Done**. The text is typed in
   and you're switched straight back to HeliBoard.
@@ -37,12 +40,24 @@ navigation bar, and it doesn't return to the keyboard after inserting.
   keyboard.
 - **How text goes in.** Android 13+'s accessibility input-method channel
   (`flagInputMethodEditor`) is used to `commitText` at the cursor, the same way a keyboard
-  does. If an app ignores that (checked by reading back the character before the cursor),
-  it falls back to a paste: the clip is marked sensitive, and the previous clipboard is
-  restored when Android allows reading it. If both fail, a card offers **Copy text**.
+  does, and the end is read back to confirm it landed. Any change to the text before the
+  cursor also counts as landed, since some apps reformat what's typed (emoji shortcodes,
+  smart quotes), so a fallback never pastes a second copy. If the app answers but ignores typed
+  text, the text is pasted through the same channel instead. If the app has stopped
+  answering on that channel altogether, the text is pasted straight into the focused box
+  with the accessibility paste action. Some apps do this after a while, notably Discord and
+  messaging apps after a message is sent, and it lasts until the app is restarted. Pastes
+  mark the clip sensitive and put the previous clipboard back about 0.6 s later, once even
+  slow (web-based) boxes have finished pasting. This happens only if Android allows reading
+  the clipboard and it still holds the dictation. Text is never typed blind, and "no answer" is never counted as success. If nothing
+  works, a card offers **Copy text**. Logs: `adb logcat -s VoiceTypingBubble`.
+- **Text is never silently lost.** The HeliBoard panel also reads back after typing. If
+  the app answers neither read, a "Check that your text went in" message offers
+  **Copy text** instead of switching straight back to the keyboard.
 - **What the accessibility access is used for.** Only window-change events are
   subscribed to (to find where the keyboard is), plus the input-method channel (to know
-  the focused box and type into it). Node text is never read. See
+  the focused box and type into it). Node text is never read: the direct-paste route only
+  looks at the cursor position, to decide on spacing. See
   `res/xml/accessibility_service.xml`.
 - **Gestures.** Tap to dictate. Drag to move it: it snaps to the nearest side and
   remembers its height above the keyboard. Long-press for "Hide in this app" (undo in
@@ -50,6 +65,71 @@ navigation bar, and it doesn't return to the keyboard after inserting.
 - **Microphone.** Recording starts from the accessibility service. `Recorder` logs each
   recording's peak sample (`adb logcat -s VoiceTypingRecorder`), and a peak of 0 means
   Android withheld the mic. The fallback in that case is a microphone foreground service.
+
+## Read aloud
+
+Like the speaker button under a ChatGPT reply, but for any app (Android 13+).
+
+- **Starting it.** Press Android's accessibility button (or gesture), or the **Read aloud**
+  quick settings tile. A light dim and a "Tap a message to hear it" hint appear. Tap a
+  message. It's outlined for a moment and read aloud, with a small player bar (Stop,
+  Pause/Play) at the bottom. Pressing the button again while it's reading lets you pick
+  another message. Dragging instead of tapping closes the picker so you can scroll to
+  the message first. The picker gives up after 20 seconds. While Read aloud is on screen
+  the floating mic button steps aside, and both bars stay at most 480dp wide (centred) on
+  tablets and in landscape.
+- **Finding "the message".** `readaloud/MessageFinder` follows the accessibility tree
+  (what screen readers use) to the item under your finger, then widens it to its whole
+  row in the app's tall scrolling list: a Discord message, a ChatGPT reply, an SMS
+  bubble. Buttons and controls (Copy, Like, reactions) and text boxes are skipped. With
+  no list around it, only the tapped item is read. Parts of a long reply that are
+  scrolled off screen are still read.
+- **Voices.** Settings → Read aloud lists OpenRouter's speech models
+  (`GET /audio/speech/models`, merged with per-character prices from
+  `/models?output_modalities=speech`) and each model's voices, with speed where the model
+  supports it and a **Play a sample** button. The default is `elevenlabs/eleven-v4-turbo`
+  with the voice "sarah". The phone's built-in voices are never used.
+- **Playback.** `readaloud/ReadAloudPlayer` cleans the text (`SpeechText`: no markdown
+  symbols, links become "link") and splits it into pieces. The first piece is short so
+  speech starts quickly, and later pieces are voiced while earlier ones play. Pieces are
+  chained gaplessly with `MediaPlayer.setNextMediaPlayer`, at most two ahead (so stopping
+  early wastes little). MP3 is preferred, then WAV, then raw PCM (wrapped as WAV, 24 kHz,
+  or 44.1 kHz for HeyGen). The player takes transient audio focus (music pauses) and pauses
+  for calls.
+- **Privacy.** Screen content is read only after you start Read aloud, only for the
+  message you tap, and it's sent only to OpenRouter's voice service. Logs record lengths,
+  never text: `adb logcat -s VoiceTypingReadAloud`.
+- **Setup.** Turning it on needs accessibility access (shared with the mic button) and a
+  way to start it. The checklist asks for the accessibility shortcut (Accessibility →
+  Voice typing → shortcut) or offers Android 13's one-tap "add tile" prompt. Whether a
+  shortcut is assigned is read from Android's own settings (`accessibility_button_targets`
+  and the gesture, volume-key and quick-settings shortcut lists, in
+  `SetupGuide.shortcutAssigned`). The service's `AccessibilityButtonController` report is
+  used only if those can't be read. The tile reports when it's added. Until Read aloud
+  can start, its settings card shows **Finish setting up Read aloud**.
+
+## Updates from GitHub
+
+- **On the phone.** Settings checks the latest GitHub release at most every 12 hours
+  (and on **About → Check for updates**). A newer version shows a card at the top with
+  what's new. **Update** downloads it, checks it, and opens Android's installer. The first
+  time, Android asks you to allow Voice typing to install apps. After the first in-app
+  update, Android may skip the confirmation, since the app becomes its own installer.
+  **Not now** hides that version until a newer one comes out.
+- **Checks before installing** (`update/AppUpdater`): the SHA-256 must match GitHub's
+  asset digest or the `.sha256` file attached to the release. The APK must be this
+  package, have a higher versionCode, and be signed with the same certificate as the
+  installed app. Android enforces the key as well. A network error while fetching the
+  checksum counts as a failed download (try again), not an untrusted release. The copy into
+  Android's installer runs in the background, and a half-made install session is
+  abandoned if it fails.
+- **Publishing a release.**
+  1. Bump `versionCode` and `versionName` (`X.Y.Z`) in `app/build.gradle.kts`.
+  2. Commit and push to `main`.
+  3. Run `scripts/release.sh [notes.md]`. It runs the tests, builds the signed APK,
+     writes `dist/VoiceTyping-X.Y.Z.apk` plus `.sha256`, and creates the GitHub release
+     `vX.Y.Z` with both attached. The notes file's text is what the update card shows.
+  The repository must be public, because the app checks GitHub without logging in.
 
 ## Setup on the phone
 
@@ -97,9 +177,19 @@ app/src/main/java/com/voicetyping/
   audio/Recorder.kt          AudioRecord (16 kHz mono, VOICE_RECOGNITION) on a background thread
   audio/WavFile.kt           Streams PCM to a WAV file and patches the header on close
   audio/SpeechActivityMeter  Loudness for the waveform and pause detection for auto-finish
-  net/OpenRouterClient.kt    Transcription (multipart), key check, speech-model list, error categories
+  net/OpenRouterClient.kt    Transcription, text-to-speech, key check, model/voice catalogs, error categories
   net/Multipart.kt           Fixed-length multipart body that streams the file from disk
-  settings/SettingsActivity  The app's only screen: setup checklist, preferences
+  readaloud/ReadAloudController  Picker → find message → play; owned by the accessibility service
+  readaloud/MessageFinder    Which message was tapped, and its text (pure, unit-tested)
+  readaloud/SpeechText       Cleans text for speech and splits it into pieces (pure, unit-tested)
+  readaloud/ReadAloudPlayer  Voices pieces via OpenRouter and plays them back to back
+  readaloud/ReadAloudOverlay Picker dim + hint, highlight, player bar, problem card
+  readaloud/ReadAloudTileService  "Read aloud" quick settings tile
+  readaloud/VoiceNames       Friendly names for provider voice IDs
+  update/AppUpdater          GitHub release check, download, verification, PackageInstaller session
+  update/UpdateResultReceiver  Installer results (confirmation screen, failures)
+  update/Versions            Version comparison (pure, unit-tested)
+  settings/SettingsActivity  The app's only screen: update card, setup checklist, preferences
   settings/Prefs.kt          Preferences
   settings/SecretStore.kt    API key encrypted with an Android Keystore AES-GCM key
   util/TextSpacing.kt        Decides the exact string to insert (spacing rules)
@@ -116,8 +206,9 @@ about 33.5%). Navigation-bar padding is applied on top from
 `adb logcat -s VoiceTypingPanel`.
 
 **Privacy:** `allowBackup=false` plus `data_extraction_rules.xml` exclude everything from
-cloud backup and device transfer. Only three permissions are requested: microphone,
-internet and vibrate. The accessibility service is optional and off until you turn it on.
+cloud backup and device transfer. Four permissions are requested: microphone, internet,
+vibrate, and "install apps" (for in-app updates; Android still asks you before it's
+allowed). The accessibility service is optional and off until you turn it on.
 
 ## Limits
 
@@ -156,8 +247,10 @@ which is encrypted on their phone, and pays for their own usage (about $0.005 a 
   has to uninstall, which wipes their settings, before they can install a new version.
   Debug builds use the per-machine debug key, so a phone can't switch between a debug
   build and a release build without uninstalling.
-- **Updates.** Bump `versionCode` (and `versionName`) in `app/build.gradle.kts` for every
-  build you hand out. Otherwise Android treats it as the same version.
+- **Updates.** Publish with `scripts/release.sh` (see *Updates from GitHub*) and phones
+  pick it up from **Check for updates**. Bump `versionCode` (and `versionName`) in
+  `app/build.gradle.kts` for every build you hand out, or Android treats it as the same
+  version.
 - **What friends will see when installing:**
   - Samsung's **Auto Blocker** (Settings → Security and privacy) blocks app files from
     outside the stores. It has to be off to install.
@@ -178,5 +271,5 @@ which is encrypted on their phone, and pays for their own usage (about $0.005 a 
   installing with `adb`, an "advanced flow" in developer settings, or a free hobbyist
   developer account that allows a small number of devices. Check
   https://developer.android.com/developer-verification before relying on any of them.
-- **Requirements.** Android 12+ for the HeliBoard mic key and Android 13+ for the floating
-  mic button.
+- **Requirements.** Android 12+ for the HeliBoard mic key, and Android 13+ for the floating
+  mic button and Read aloud.

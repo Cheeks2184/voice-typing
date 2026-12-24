@@ -37,4 +37,26 @@ object TextSpacing {
             if (trailingSpace) append(' ')
         }
     }
+
+    /**
+     * Spacing when only the cursor *position* is known, not the text around it. Used by
+     * the mic button's direct-paste route, which deliberately never reads field text.
+     *
+     * @param cursorAtStart true when the cursor is at the very start of the field (nothing
+     *                      to join to), false when there's text before it (assumed to end
+     *                      in a word, so a separating space is added), null when unknown.
+     */
+    fun composeAtCursor(cursorAtStart: Boolean?, transcript: String, trailingSpace: Boolean): String =
+        compose(
+            before = when (cursorAtStart) {
+                true -> ""
+                false -> ASSUMED_WORD_CHAR
+                null -> null
+            },
+            transcript = transcript,
+            trailingSpace = trailingSpace,
+        )
+
+    /** Stand-in for "some word ends just before the cursor". */
+    private const val ASSUMED_WORD_CHAR = "a"
 }

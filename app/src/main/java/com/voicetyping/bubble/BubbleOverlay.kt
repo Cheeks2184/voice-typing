@@ -118,9 +118,9 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         barMiddle.addView(barSpinner, LinearLayout.LayoutParams(px(22), px(22)).apply { marginEnd = px(10) })
         barMiddle.addView(barWorking, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         barMiddle.addView(barTimer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) })
-        bar.addView(barCancel, LinearLayout.LayoutParams(px(44), px(44)))
+        bar.addView(barCancel, LinearLayout.LayoutParams(px(48), px(48)))
         bar.addView(barMiddle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        bar.addView(barDone, LinearLayout.LayoutParams(px(44), px(44)))
+        bar.addView(barDone, LinearLayout.LayoutParams(px(48), px(48)))
         barCancel.setOnClickListener { callbacks.onCancel() }
         barDone.setOnClickListener { callbacks.onDone() }
 
@@ -129,8 +129,8 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         card.addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
-            addView(cardSecondary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40)).apply { marginEnd = px(8) })
-            addView(cardPrimary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(40)))
+            addView(cardSecondary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)).apply { marginEnd = px(8) })
+            addView(cardPrimary, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, px(48)))
         })
 
         installButtonGestures()
@@ -205,7 +205,7 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
         setContent(card, Mode.CARD)
         // Measure to know the height before placing it above the keyboard.
         card.measure(
-            View.MeasureSpec.makeMeasureSpec(screenWidth - 2 * px(EDGE_DP), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(wideWidth(screenWidth), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
         placeWide(anchorTopPx, screenWidth, card.measuredHeight)
@@ -222,10 +222,13 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
 
     // ---- internals -----------------------------------------------------------------
 
+    /** Full width on a phone held upright; capped and centred on wide screens and in landscape. */
+    private fun wideWidth(screenWidth: Int) = minOf(screenWidth - 2 * px(EDGE_DP), px(MAX_WIDTH_DP))
+
     private fun placeWide(anchorTopPx: Int, screenWidth: Int, heightPx: Int) {
-        params.width = screenWidth - 2 * px(EDGE_DP)
+        params.width = wideWidth(screenWidth)
         params.height = heightPx
-        params.x = px(EDGE_DP)
+        params.x = (screenWidth - params.width) / 2
         params.y = (anchorTopPx - px(GAP_DP) - heightPx).coerceAtLeast(px(48))
         apply()
     }
@@ -364,9 +367,11 @@ class BubbleOverlay(private val context: Context, private val callbacks: Callbac
 
     companion object {
         const val BUTTON_DP = 48
-        const val BAR_DP = 58
+        const val BAR_DP = 60
         /** Margin from the screen edges. */
         const val EDGE_DP = 10
+        /** Widest the bar and cards get (tablets, landscape). Read aloud's panel matches. */
+        const val MAX_WIDTH_DP = 480
         /** Gap between the bar/card and the keyboard. */
         const val GAP_DP = 8
         /** Default gap between the round button and the keyboard. */
